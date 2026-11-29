@@ -88,6 +88,7 @@ void *pmm_alloc_page() {
 }
 
 void pmm_free_page(void *physaddr) {
+  uint32_t flags = irq_save();
   if ((uint32_t)physaddr < bitmap_end_phys)
     kerror("Attempt to free a page that is allocated by the kernel");
   if ((uint32_t)physaddr % PAGE_SIZE != 0)
@@ -98,4 +99,5 @@ void pmm_free_page(void *physaddr) {
   if (!test_bit(page_index, pmm_bitmap))
     kerror("Attempt to free an already free page");
   clear_bit(page_index, pmm_bitmap);
+  irq_restore(flags);
 }
