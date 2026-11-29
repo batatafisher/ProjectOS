@@ -3,9 +3,11 @@
 
 #include <stdint.h>
 
-#define STACK_SIZE (8 * 1024) // 8KiB
+#define STACK_SIZE (16 * 1024) // 16KiB
 #define TIME_SLICE 10
 #define MAX_TASKS 20
+
+#define STACK_PADDING 256
 
 typedef enum { TASK_RUNNING, TASK_READY, TASK_BLOCKED, TASK_ZOMBIE } t_state;
 
@@ -31,6 +33,7 @@ typedef struct task {
 extern task_t *tasks[MAX_TASKS];
 extern task_t *current_task;
 extern task_t *idle_task;
+extern const uint64_t stack_guard;
 
 extern proc_t kernel_proc;
 

@@ -1,6 +1,8 @@
-#include "kernel/asmutils.h"
+#include <kernel/asmutils.h>
+#include <kernel/panic.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 #include <task/scheduler.h>
 #include <task/task.h>
 
@@ -11,14 +13,28 @@ void init_scheduler(task_t *boot) {
   boot->state = TASK_RUNNING;
   boot->time_slice = TIME_SLICE;
   boot->remaining_time = TIME_SLICE;
-  alloc_slot(boot);
   current_task = boot;
   idle_task = boot;
+}
+
+void check_stack() {
+
+  if (!current_task || current_task->state != TASK_RUNNING ||
+      current_task == idle_task) {
+
+    return; // no task was running, so nothing to check
+  }
+  if (memcmp(
+          ((char *)current_task->stack + (STACK_PADDING - sizeof(stack_guard))),
+          &stack_guard, sizeof(stack_guard)) != 0)
+    kerror("task number %d currupted stack", current_task->id);
 }
 
 void schedule(void) {
   uint32_t flags = irq_save();
   task_t *prev = current_task;
+
+  check_stack();
 
   if (prev->state == TASK_RUNNING)
     prev->state = TASK_READY; // it competes again, at the end

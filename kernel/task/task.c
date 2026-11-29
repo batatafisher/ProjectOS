@@ -12,6 +12,8 @@ task_t *tasks[MAX_TASKS];
 task_t *current_task;
 task_t *idle_task;
 
+const uint64_t stack_guard = 0x10eab47c129ffac8;
+
 void exit_task() {
   irq_save();
   current_task->state = TASK_ZOMBIE;
@@ -48,16 +50,20 @@ int new_task(proc_t *process, void (*entry)(void *), void *args) {
   memset(task, 0, sizeof(task_t));
 
   task->stack_size = STACK_SIZE;
-  task->stack = kmalloc(STACK_SIZE);
+  task->stack = kmalloc(STACK_SIZE + sizeof(stack_guard) + STACK_PADDING);
   if (!task->stack)
     kerror("no space for task stack");
+  memcpy(((char *)task->stack + (STACK_PADDING - sizeof(stack_guard))),
+         &stack_guard, sizeof(stack_guard));
   task->parent = process;
   task->entry = entry;
   task->args = args;
   task->time_slice = TIME_SLICE;
   task->remaining_time = task->time_slice;
 
-  uint32_t *sp = (uint32_t *)(((uint32_t)task->stack + STACK_SIZE) & ~0xF);
+  uint32_t *sp = (uint32_t *)(((uint32_t)task->stack + STACK_SIZE +
+                               sizeof(stack_guard) + STACK_PADDING) &
+                              ~0xF);
   *--sp = 0;
   *--sp = (uint32_t)task_trampoline; // ret in context switch land here
   *--sp = 0;                         // ebp
@@ -74,5 +80,6 @@ int new_task(proc_t *process, void (*entry)(void *), void *args) {
     kfree(task);
     return -1;
   }
+
   return id;
 }
