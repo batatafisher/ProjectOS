@@ -72,4 +72,24 @@ static inline void cli() { __asm__ volatile("cli"); }
 
 static inline void hlt() { __asm__ volatile("hlt"); }
 
+static inline uint32_t irq_save(void) {
+  uint32_t flags;
+  asm volatile("pushf; pop %0; cli" : "=r"(flags)::"memory");
+  return flags;
+}
+
+static inline void irq_restore(uint32_t flags) {
+  asm volatile("push %0; popf" ::"r"(flags) : "memory", "cc");
+}
+
+static inline uint32_t read_cr3(void) {
+  uint32_t v;
+  asm volatile("mov %%cr3, %0" : "=r"(v));
+  return v;
+}
+
+static inline void load_cr3(uint32_t v) {
+  asm volatile("mov %0, %%cr3" ::"r"(v) : "memory");
+}
+
 #endif

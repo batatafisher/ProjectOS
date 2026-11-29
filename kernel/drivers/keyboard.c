@@ -1,6 +1,7 @@
 #include <drivers/keyboard.h>
 #include <input/keyboard.h>
 #include <kernel/asmutils.h>
+#include <kernel/pic.h>
 #include <kernel/shell.h>
 #include <stdint.h>
 
@@ -21,4 +22,6 @@ void init_keyboard() {
 void keyboard_handler() {
   int scan_code = inb(0x60);
   keyboard_event(scan_code);
+
+  PIC_sendEOI(1);
 }

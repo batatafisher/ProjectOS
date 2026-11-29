@@ -26,7 +26,7 @@ void srst_ata_st(uint16_t dcr) {
 }
 
 // ATA PIO 28-bit singletasking disk read function (up to 256 sectors)
-bool pio28_read(uint32_t *sectors, uint16_t **dest, driverdata_t *dd,
+bool pio28_read(uint32_t *sectors, uint16_t **dest, const driverdata_t *dd,
                 uint32_t *lba) {
   uint32_t abs_lba = *lba + dd->stLBA;
   uint16_t port = dd->tf;
@@ -77,7 +77,7 @@ data_rdy:
 }
 
 // ATA PIO 48-bit singletasking disk read function (up to 64K sectors)
-bool pio48_read(uint32_t *sectors, uint16_t **dest, driverdata_t *dd,
+bool pio48_read(uint32_t *sectors, uint16_t **dest, const driverdata_t *dd,
                 uint32_t *lba) {
   uint64_t abs_lba = (uint64_t)*lba + dd->stLBA;
   uint16_t port = dd->tf;
@@ -132,7 +132,7 @@ data_rdy:
 
 // Main singletasking PIO ATA read entry point
 // returns true (Zero flag set) on success, false (Carry set) on failure
-bool read_ata_st(int32_t *sectors, uint16_t **dest, driverdata_t *dd,
+bool read_ata_st(int32_t *sectors, uint16_t **dest, const driverdata_t *dd,
                  uint32_t *lba) {
   if (*sectors < 0) {
     srst_ata_st(dd->dcr);
@@ -172,8 +172,8 @@ bool read_ata_st(int32_t *sectors, uint16_t **dest, driverdata_t *dd,
 }
 
 // ATA PIO 28-bit singletasking disk write function (up to 256 sectors)
-bool pio28_write(uint32_t *sectors, const uint16_t **src, driverdata_t *dd,
-                 uint32_t *lba) {
+bool pio28_write(uint32_t *sectors, const uint16_t **src,
+                 const driverdata_t *dd, uint32_t *lba) {
   uint32_t abs_lba = *lba + dd->stLBA;
   uint16_t port = dd->tf;
 
@@ -224,8 +224,8 @@ data_rdy:
 }
 
 // ATA PIO 48-bit singletasking disk write function (up to 64K sectors)
-bool pio48_write(uint32_t *sectors, const uint16_t **src, driverdata_t *dd,
-                 uint32_t *lba) {
+bool pio48_write(uint32_t *sectors, const uint16_t **src,
+                 const driverdata_t *dd, uint32_t *lba) {
   uint64_t abs_lba = (uint64_t)*lba + dd->stLBA;
   uint16_t port = dd->tf;
 
@@ -278,8 +278,8 @@ data_rdy:
   return (inb(port + 7) & 0x21) == 0;
 }
 
-bool write_ata_st(int32_t *sectors, const uint16_t **source, driverdata_t *dd,
-                  uint32_t *lba) {
+bool write_ata_st(int32_t *sectors, const uint16_t **source,
+                  const driverdata_t *dd, uint32_t *lba) {
   if (*sectors < 0) {
     srst_ata_st(dd->dcr);
     *sectors = 0;

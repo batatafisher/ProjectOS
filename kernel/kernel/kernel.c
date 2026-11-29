@@ -1,3 +1,5 @@
+#include "task/scheduler.h"
+#include "task/task.h"
 #include <arch/i386/multiboot1.h>
 #include <drivers/init_drivers.h>
 #include <fs/ext2.h>
@@ -13,6 +15,8 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+
+void kernel_idle() { hlt(); }
 
 void kernel_main(uint32_t magic, uint32_t mbi_phys) {
   cli();
@@ -34,11 +38,11 @@ void kernel_main(uint32_t magic, uint32_t mbi_phys) {
   init_drivers(1000);
   if (init_fs() < 0)
     abort(); // there is no reason for the os to continue without a file system
-
+  int task_id = new_task(kernel_proc, kernel_idle, NULL);
+  init_scheduler(tasks[task_id]);
   sti();
 
   while (1) {
-
     run_shell();
     hlt();
   }

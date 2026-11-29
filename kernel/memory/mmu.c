@@ -61,10 +61,11 @@ void *kmalloc(size_t heap_size) {
       if (heap_block->size >= size) { // found a block!
         if (heap_block->size >= size + sizeof(heap_block_t) +
                                     ALIGNMENT) { // has enough space to slice it
-          uint64_t address =
-              (uint64_t)((uint8_t *)heap_block + sizeof(heap_block_t) +
-                         size); // NOTE: heap_block_t is aligned to 8 bytes so
-                                // this whole address is also aligned to 8 bytes
+          uintptr_t address =
+              (uintptr_t)((uint8_t *)heap_block + sizeof(heap_block_t) +
+                          size); // NOTE: heap_block_t is aligned to 8 bytes so
+                                 // this whole address is also aligned to 8
+                                 // bytes
           heap_block_t *new_heap_block = (heap_block_t *)address;
           new_heap_block->size = heap_block->size - size - sizeof(heap_block_t);
           new_heap_block->type = 0;

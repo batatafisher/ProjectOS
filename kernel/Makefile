@@ -51,7 +51,10 @@ drivers/keyboard.o \
 drivers/pit.o \
 drivers/ata.o \
 
-
+TASK_OBJS=\
+task/scheduler.o \
+task/task.o \
+task/process.o \
 
 SHELL_OBJS=\
 $(SHELL_COMMANDS_OBJS) \
@@ -74,6 +77,7 @@ $(SHELL_OBJS) \
 $(TTY_OBJS) \
 $(INPUT_OBJS) \
 $(FILESYSTEM_OBJS) \
+$(TASK_OBJS) \
 
 OBJS=\
 $(ARCHDIR)/crti.o \

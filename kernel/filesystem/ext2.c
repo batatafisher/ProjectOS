@@ -25,13 +25,6 @@ const driverdata_t qemu_disk = {
 
 const driverdata_t *disk = &qemu_disk;
 
-int split_path(const char *str, char *args[], int max_args) {
-  const char *p = str;
-  if (*p == '/')
-    p++;
-  return split_with(p, "/", args, max_args, 255);
-}
-
 bool read_block(const unsigned int block_num, uint16_t *block) {
   uint16_t *ptr = block;
   int32_t sectors = 2;

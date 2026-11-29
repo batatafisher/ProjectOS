@@ -13,9 +13,9 @@ typedef struct __attribute__((packed)) {
   uint8_t sbits;
 } driverdata_t;
 
-bool write_ata_st(int32_t *sectors, const uint16_t **source, driverdata_t *dd,
-                  uint32_t *lba);
-bool read_ata_st(int32_t *sectors, uint16_t **dest, driverdata_t *dd,
+bool write_ata_st(int32_t *sectors, const uint16_t **source,
+                  const driverdata_t *dd, uint32_t *lba);
+bool read_ata_st(int32_t *sectors, uint16_t **dest, const driverdata_t *dd,
                  uint32_t *lba);
 
 #endif

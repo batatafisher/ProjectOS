@@ -1,6 +1,9 @@
 #include <drivers/pit.h>
 #include <kernel/asmutils.h>
+#include <kernel/pic.h>
 #include <stdint.h>
+#include <task/scheduler.h>
+#include <task/task.h>
 
 #define PIT_CHANNEL0 0x40
 #define PIT_COMMAND 0x43
@@ -37,8 +40,20 @@ void init_pit(uint16_t hz) {
 }
 
 volatile static uint64_t tick = 0;
+volatile static uint64_t scheduler_tick = 0;
 
-void pit_handler() { tick++; }
+#define TIME_SLICE_TICKS ((uint64_t)TIME_SLICE * pit_hz + 999) / 1000
+
+void pit_handler() {
+  tick++;
+  scheduler_tick++;
+  PIC_sendEOI(0);
+
+  if (scheduler_tick >= TIME_SLICE_TICKS) {
+    scheduler_tick = 0;
+    schedule();
+  }
+}
 
 void sleep(uint32_t ms) {
   uint64_t target = tick + (ms * pit_hz) / 1000;

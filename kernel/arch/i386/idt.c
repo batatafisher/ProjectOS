@@ -1,5 +1,6 @@
 #include <arch/i386/faults_handler.h>
 #include <kernel/idt.h>
+#include <stdnoreturn.h>
 
 #define IDT_MAX_DESCRIPTORS 256
 

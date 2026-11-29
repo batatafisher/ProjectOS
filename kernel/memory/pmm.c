@@ -19,7 +19,7 @@ void init_pmm(multiboot_info_t *multiboot) {
 
   while ((mmap_addr - start_addr) < mmap_length) {
     multiboot_mmap_entry_t *mmap_entry =
-        ((void *)((uint32_t)(mmap_addr) + KERNEL_VMA));
+        ((void *)((uintptr_t)(mmap_addr) + KERNEL_VMA));
     if (mmap_entry->type == 1 &&
         mmap_entry->addr + mmap_entry->len > highest_addr)
       highest_addr = mmap_entry->addr + mmap_entry->len;
@@ -32,7 +32,7 @@ void init_pmm(multiboot_info_t *multiboot) {
   uintptr_t aligned_addr = ((uintptr_t)endkernel + PAGE_SIZE - 1) &
                            ~(unsigned)(PAGE_SIZE - 1); // virtual
   pmm_bitmap = (uint8_t *)aligned_addr;
-  uint32_t bitmap_start_phys = aligned_addr - KERNEL_VMA;
+  uintptr_t bitmap_start_phys = aligned_addr - KERNEL_VMA;
   bitmap_end_phys = bitmap_start_phys + bitmap_bytes;
 
   for (uint32_t i = 0; i < bitmap_bytes; i++) {
@@ -42,17 +42,17 @@ void init_pmm(multiboot_info_t *multiboot) {
   mmap_addr = start_addr;
   while ((mmap_addr - start_addr) < mmap_length) {
     multiboot_mmap_entry_t *mmap_entry =
-        ((void *)((uint32_t)(mmap_addr) + KERNEL_VMA));
+        ((void *)((uintptr_t)(mmap_addr) + KERNEL_VMA));
     if (mmap_entry->type == 1) {
-      uint64_t start = (mmap_entry->addr + PAGE_SIZE - 1) &
-                       ~(uint64_t)(PAGE_SIZE - 1); // round start UP
-      uint64_t end = (mmap_entry->addr + mmap_entry->len) &
-                     ~(uint64_t)(PAGE_SIZE - 1); // round end DOWN
-      uint64_t mb_start =
-          (uint64_t)get_physaddr(multiboot) & ~(uint64_t)(PAGE_SIZE - 1);
+      uintptr_t start = (mmap_entry->addr + PAGE_SIZE - 1) &
+                        ~(uintptr_t)(PAGE_SIZE - 1); // round start UP
+      uintptr_t end = (mmap_entry->addr + mmap_entry->len) &
+                      ~(uintptr_t)(PAGE_SIZE - 1); // round end DOWN
+      uintptr_t mb_start =
+          (uintptr_t)get_physaddr(multiboot) & ~(uintptr_t)(PAGE_SIZE - 1);
       uint64_t mb_end =
-          (uint64_t)get_physaddr(multiboot) + sizeof(multiboot_info_t);
-      for (uint64_t i = start / PAGE_SIZE;
+          (uintptr_t)get_physaddr(multiboot) + sizeof(multiboot_info_t);
+      for (uintptr_t i = start / PAGE_SIZE;
            i < end / PAGE_SIZE && i < total_pages; i++) {
         if (i * PAGE_SIZE < bitmap_end_phys)
           continue;
