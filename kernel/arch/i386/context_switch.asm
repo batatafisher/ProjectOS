@@ -8,7 +8,7 @@ context_switch:
   push esi
   push edi
   mov [eax], esp ; put the new stack address (after these pushs) into old->esp
-  mov esp, ebx
+  mov esp, edx
   pop edi
   pop esi
   pop ebx

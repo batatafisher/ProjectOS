@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-#define STACK_SIZE 4 * 1024 // 4KiB
+#define STACK_SIZE (8 * 1024) // 8KiB
 #define TIME_SLICE 10
 #define MAX_TASKS 20
 
@@ -28,12 +28,14 @@ typedef struct task {
   uint32_t remaining_time; // time in ms the task has if it's currently running
 } task_t;
 
-static task_t *tasks[MAX_TASKS];
-static task_t *current_task;
-static task_t *idle_task;
+extern task_t *tasks[MAX_TASKS];
+extern task_t *current_task;
+extern task_t *idle_task;
 
-static proc_t *kernel_proc;
+extern proc_t kernel_proc;
 
+int alloc_slot(task_t *task);
 int new_task(proc_t *process, void (*entry)(void *), void *args);
+void init_processes(void);
 
 #endif

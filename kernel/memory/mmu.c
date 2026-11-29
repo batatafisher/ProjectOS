@@ -1,3 +1,4 @@
+#include "kernel/asmutils.h"
 #include <arch/i386/arch.h>
 #include <kernel/klib.h>
 #include <kernel/mmu.h>
@@ -50,6 +51,8 @@ void merge_free_blocks(heap_block_t *block1, heap_block_t *block2) {
 void *kmalloc(size_t heap_size) {
   if (heap_size < 1)
     return NULL;
+  uint32_t flags = irq_save();
+
   size_t size = round2(ALIGNMENT, heap_size);
   uint64_t *addr = (uint64_t *)KHEAP_START;
   heap_block_t *heap_block = (heap_block_t *)addr;
@@ -74,10 +77,12 @@ void *kmalloc(size_t heap_size) {
           heap_block->size = size;
           heap_block->type = 1;
           used_size += heap_block->size;
+          irq_restore(flags);
           return (void *)(heap_block + 1);
         }
         heap_block->type = 1;
         used_size += heap_block->size;
+        irq_restore(flags);
         return (void *)(heap_block + 1);
       } else {
         if (previous_block !=
@@ -91,8 +96,10 @@ void *kmalloc(size_t heap_size) {
         }
         if (heap_block->next == NULL) {
           void *new_page = allocate_page();
-          if (new_page == NULL)
+          if (new_page == NULL) {
+            irq_restore(flags);
             return NULL;
+          }
           heap_block->size += PAGE_SIZE;
           continue;
         }
@@ -104,8 +111,10 @@ void *kmalloc(size_t heap_size) {
       previous_block = NULL;
       if (heap_block->next == NULL) {
         void *new_page = allocate_page();
-        if (new_page == NULL)
+        if (new_page == NULL) {
+          irq_restore(flags);
           return NULL;
+        }
         heap_block_t *new_heap_block = (heap_block_t *)new_page;
         heap_block->next = new_heap_block;
         new_heap_block->size = PAGE_SIZE - sizeof(heap_block_t);
@@ -133,7 +142,7 @@ void *kcalloc(size_t count, size_t size) {
 void kfree(void *ptr) {
   if (ptr == NULL)
     return; // i understand the appeal now
-
+  uint32_t flags = irq_save();
   heap_block_t *heap_block = (heap_block_t *)ptr;
   heap_block = heap_block - 1;
 
@@ -155,7 +164,7 @@ void kfree(void *ptr) {
     merge_free_blocks(prev_heap_block, heap_block);
     heap_block = heap_block->next;
   }
-
+  irq_restore(flags);
   return;
 }
 
@@ -166,7 +175,7 @@ void *krealloc(void *ptr, size_t size) {
     kfree(ptr);
     return NULL;
   }
-
+  uint32_t flags = irq_save();
   heap_block_t *heap_block = (heap_block_t *)ptr - 1;
   size_t new_size = round2(ALIGNMENT, size);
 
@@ -183,14 +192,17 @@ void *krealloc(void *ptr, size_t size) {
     heap_block->size = new_size;
     heap_block->type = 1;
     used_size -= prevous_size - heap_block->size;
+    irq_restore(flags);
     return (void *)(heap_block + 1);
   } else if (new_size <= heap_block->size) {
+    irq_restore(flags);
     return ptr;
   }
 
   void *new_ptr = kmalloc(size);
 
   if (new_ptr == NULL) {
+    irq_restore(flags);
     return NULL;
   }
 
@@ -198,7 +210,7 @@ void *krealloc(void *ptr, size_t size) {
     memcpy(new_ptr, ptr, heap_block->size);
 
   kfree(ptr);
-
+  irq_restore(flags);
   return new_ptr;
 }
 

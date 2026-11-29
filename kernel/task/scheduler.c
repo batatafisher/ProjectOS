@@ -6,7 +6,15 @@
 
 static int last_index = 0;
 
-void init_scheduler(task_t *idle) { idle_task = idle; }
+void init_scheduler(task_t *boot) {
+  boot->parent = &kernel_proc;
+  boot->state = TASK_RUNNING;
+  boot->time_slice = TIME_SLICE;
+  boot->remaining_time = TIME_SLICE;
+  alloc_slot(boot);
+  current_task = boot;
+  idle_task = boot;
+}
 
 void schedule(void) {
   uint32_t flags = irq_save();

@@ -16,7 +16,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-void kernel_idle() { hlt(); }
+void kernel_shell(void *args) {
+  while (1) {
+    run_shell();
+    hlt();
+  }
+}
+
+static task_t boot_task;
 
 void kernel_main(uint32_t magic, uint32_t mbi_phys) {
   cli();
@@ -38,12 +45,14 @@ void kernel_main(uint32_t magic, uint32_t mbi_phys) {
   init_drivers(1000);
   if (init_fs() < 0)
     abort(); // there is no reason for the os to continue without a file system
-  int task_id = new_task(kernel_proc, kernel_idle, NULL);
-  init_scheduler(tasks[task_id]);
+  init_processes();
+  init_scheduler(&boot_task);
+
+  if (new_task(&kernel_proc, kernel_shell, NULL) < 0)
+    kerror("shell task creation failed");
+
   sti();
 
-  while (1) {
-    run_shell();
+  while (1)
     hlt();
-  }
 }

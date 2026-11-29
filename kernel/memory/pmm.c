@@ -1,4 +1,5 @@
 #include <arch/i386/arch.h>
+#include <kernel/asmutils.h>
 #include <kernel/klib.h>
 #include <kernel/mmu.h>
 #include <kernel/panic.h>
@@ -70,16 +71,19 @@ void init_pmm(multiboot_info_t *multiboot) {
 }
 
 void *pmm_alloc_page() {
+  uint32_t flags = irq_save();
   for (uint32_t i = 0; i < bitmap_bytes; i++) {
     if (pmm_bitmap[i] == 0xFF)
       continue;
     for (uint32_t j = 0; j < 8; j++) {
-      if (!(pmm_bitmap[i] & (1 << j))) {            // page is free
-        pmm_bitmap[i] |= (1 << j);                  // mark page as used
+      if (!(pmm_bitmap[i] & (1 << j))) { // page is free
+        pmm_bitmap[i] |= (1 << j);       // mark page as used
+        irq_restore(flags);
         return (void *)(((i * 8) + j) * PAGE_SIZE); // return physical address
       }
     }
   }
+  irq_restore(flags);
   return NULL; // no free pages
 }
 

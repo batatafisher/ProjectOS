@@ -8,6 +8,10 @@
 
 static uint32_t last_slot = 0;
 
+task_t *tasks[MAX_TASKS];
+task_t *current_task;
+task_t *idle_task;
+
 void exit_task() {
   irq_save();
   current_task->state = TASK_ZOMBIE;

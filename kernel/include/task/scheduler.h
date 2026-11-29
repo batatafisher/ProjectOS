@@ -4,7 +4,7 @@
 #include <task/task.h>
 
 void schedule(void);
-void init_scheduler(task_t *idle);
+void init_scheduler(task_t *boot);
 extern void context_switch(uint32_t **prev_esp, uint32_t *new_esp);
 
 #endif
