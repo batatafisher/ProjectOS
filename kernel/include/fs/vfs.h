@@ -1,6 +1,7 @@
 #ifndef _FS_VFS_H
 #define _FS_VFS_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -25,8 +26,9 @@
 #define ERROR_OUT_OF_MEMORY 18
 #define ERROR_STORAGE_DRIVER 19
 #define ERROR_BAD_FD 20
-#define ERROR_IDK 21
-#define ERROR_TEST 22
+#define BROKEN_PIPE 21
+#define ERROR_IDK 22
+#define ERROR_TEST 23
 
 typedef struct {
   uint32_t inode;
@@ -44,8 +46,9 @@ typedef struct {
 
 typedef struct vfs_file {
   file_ops_t *ops;
-  void *priv; // pipe * or an int fd for the underlying filesystem
+  void *priv; // pipe_t * or an int fd for the underlying filesystem
   int refcount;
+  bool is_static;
 } vfs_file_t;
 
 int init_fs();

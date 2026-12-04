@@ -1,4 +1,5 @@
 #include "fs/vfs.h"
+#include <fs/pipe.h>
 #include <kernel/asmutils.h>
 #include <kernel/mmu.h>
 #include <kernel/panic.h>
@@ -21,19 +22,6 @@ int alloc_process_slot(proc_t *proc) {
   return -1; // no more slots available
 }
 
-void init_processes(void) {
-  kernel_proc = kmalloc(sizeof(proc_t));
-  if (!kernel_proc)
-    kerror("no space for kernel process");
-  memset(kernel_proc, 0, sizeof(proc_t));
-  kernel_proc->id = alloc_process_slot(kernel_proc);
-  if (kernel_proc->id < 0)
-    kerror("no slots available for kernel process");
-  kernel_proc->cr3 =
-      read_cr3() & ~0xFFF; // low 12 bits are flags (PWT/PCD), not address
-  current_proc = kernel_proc;
-}
-
 proc_t *create_process_32(uint32_t cr3, vfs_file_t **fds) {
   proc_t *proc = kmalloc(sizeof(proc_t));
   if (!proc)
@@ -43,11 +31,13 @@ proc_t *create_process_32(uint32_t cr3, vfs_file_t **fds) {
 
   proc->cr3 = cr3 & ~0xFFF;
 
-  if (fds) {
-    for (int i = 0; i < MAX_FILES; i++) {
-      proc->fds[i] = fds[i];
-      if (proc->fds[i])
-        proc->fds[i]->refcount++;
+  for (int i = 0; i < MAX_FILES; i++) {
+    vfs_file_t *f = fds ? fds[i] : NULL;
+    if (!f && i < 3)
+      f = console_file(i);
+    if (f) {
+      proc->fds[i] = f;
+      f->refcount++;
     }
   }
 
@@ -59,4 +49,9 @@ proc_t *create_process_32(uint32_t cr3, vfs_file_t **fds) {
 
   proc->id = id;
   return proc;
+}
+
+void init_processes(void) {
+  kernel_proc = create_process_32(read_cr3(), NULL);
+  current_proc = kernel_proc;
 }

@@ -84,3 +84,27 @@ void schedule(void) {
   }
   irq_restore(flags);
 }
+
+void wait(wait_queue_t *q) {
+  current_task->next = NULL;
+  if (!q->tail) {
+    q->head = q->tail = current_task;
+  } else {
+    q->tail->next = current_task;
+    q->tail = current_task;
+  }
+  current_task->state = TASK_BLOCKED;
+  schedule();
+}
+
+void wake_all(wait_queue_t *q) {
+  int flags = irq_save();
+  while (q->head) {
+    task_t *t = q->head;
+    q->head = t->next;
+    t->next = NULL;
+    t->state = TASK_READY;
+  }
+  q->tail = NULL;
+  irq_restore(flags);
+}

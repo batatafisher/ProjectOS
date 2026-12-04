@@ -36,6 +36,8 @@ stdio/printf.o \
 stdio/vprintf.o \
 stdio/putchar.o \
 stdio/puts.o \
+stdio/getchar.o \
+stdio/fgets.o \
 stdlib/abort.o \
 stdlib/__stack_check_fail.o \
 string/memcmp.o \

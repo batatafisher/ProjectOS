@@ -163,7 +163,7 @@ typedef struct {
   uint8_t modifiers;
 } keyboard_event_t;
 
-char keyboard_dequeue();
+bool keyboard_dequeue(char *c);
 void keyboard_event(uint8_t scancode);
 
 #endif

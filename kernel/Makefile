@@ -44,6 +44,7 @@ memory/pmm.o \
 FILESYSTEM_OBJS=\
 filesystem/ext2.o \
 filesystem/vfs.o \
+filesystem/pipe.o \
 
 DRIVERS_OBJS=\
 drivers/init_drivers.o \
@@ -62,6 +63,7 @@ shell/shell.o \
 
 INPUT_OBJS=\
 input/keyboard.o \
+input/input.o \
 
 TTY_OBJS=\
 tty/tty.o \

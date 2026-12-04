@@ -10,7 +10,7 @@ void rm(char *args[], int argc) {
     int err;
     char *full_path = get_full_path(path);
     if (strcmp(full_path, "err") == 0) {
-      printf("ERROR: path name too long");
+      printf("ERROR: path name too long\n");
       return;
     }
     int stat = state(full_path);
@@ -22,11 +22,11 @@ void rm(char *args[], int argc) {
       err = stat;
 
     if (err != NO_ERROR) {
-      printf("ERROR: connot remove file");
+      printf("ERROR: connot remove file\n");
       return;
     }
-    printf("ok");
+    printf("ok\n");
     return;
   }
-  printf("USAGE: rm [path]");
+  printf("USAGE: rm [path]\n");
 }

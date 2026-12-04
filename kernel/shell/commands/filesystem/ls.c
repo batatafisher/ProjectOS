@@ -14,7 +14,7 @@ void ls(char *args[], int argc) {
   int count = list(path, entries, 63);
 
   if (count <= 0) {
-    printf("ERROR: failed to list directory");
+    printf("ERROR: failed to list directory\n");
     return;
   }
   for (int i = 0; i < count; i++) {

@@ -1,4 +1,6 @@
 #include "commands/commands.h"
+#include "fs/pipe.h"
+#include <fs/vfs.h>
 #include <input/keyboard.h>
 #include <kernel/asmutils.h>
 #include <kernel/panic.h>
@@ -50,7 +52,8 @@ shell_command_t command_registry[] = {
     {.name = "put", .description = "write to a file", .command = put},
     {.name = "heap",
      .description = "somthing related to the heap",
-     .command = heap}};
+     .command = heap},
+    {.name = "test", .description = "running various tests", .command = test}};
 
 int num_commands = sizeof(command_registry) / sizeof(shell_command_t);
 
@@ -110,7 +113,6 @@ void clear_shell_buffer() {
   buffer_size = INIT_BUFFER_SIZE;
   buffer[0] = '\0';
   buffer_len = 0;
-  shell_command_ready = 0;
 }
 
 char *get_full_path(char *path) {
@@ -177,52 +179,24 @@ void shell(char *command) {
     }
     command_registry[i].command(argv + 1, argc - 1);
   }
-  clear_shell_buffer();
 
   return;
 }
 
-void shell_buffer(char c) {
-  if (c == '\b' && buffer_len == 0) {
-    return;
-  }
-
-  if (c == '\b' && buffer_len != 0)
-    buffer[--buffer_len] = '\0';
-
-  else if (c == '\n') {
-    shell_command_ready = 1;
-  }
-
-  else {
-    if (buffer_len + 1 >= buffer_size) {
-      buffer_size += BUFFER_ADDITION_COUNT;
-      buffer = krealloc(buffer, buffer_size);
-      if (buffer == NULL)
-        abort();
-    }
-    buffer[buffer_len++] = c;
-    buffer[buffer_len] = '\0';
-  }
-
-  putchar(c);
-}
-
 int once = 1;
 void run_shell() {
-  if (once) {
-    printf("ProjectOS> ");
-    once = 0;
+  printf("ProjectOS> ");
+  size_t len = 0;
+  while (fgets(buffer + len, buffer_size - len, STDIN) != NULL) {
+    len += strlen(buffer + len);
+    if (len > 0 && buffer[len - 1] == '\n') {
+      buffer[len - 1] = '\0'; // strip '\n' for split_shell_command()
+      break;
+    }
+    buffer_size += INIT_BUFFER_SIZE;
+    buffer = krealloc(buffer, buffer_size);
+    if (!buffer)
+      abort();
   }
-  char c = keyboard_dequeue();
-  while (c != 0) {
-
-    shell_buffer(c);
-
-    c = keyboard_dequeue();
-  }
-  if (shell_command_ready) {
-    shell(buffer);
-    printf("\nProjectOS> ");
-  }
+  shell(buffer);
 }

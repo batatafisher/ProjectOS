@@ -1,5 +1,7 @@
+#include "input/input.h"
 #include <input/keyboard.h>
 #include <stdint.h>
+#include <task/scheduler.h>
 
 #define MOD_SHIFT (1 << 0)
 #define MOD_CTRL (1 << 1)
@@ -264,21 +266,23 @@ static uint8_t mod_state;
 void keyboard_enqueue(char c) {
   int next_tail =
       (kbd_tail + 1) % KBD_BUFFER_SIZE; // this somehow is a circular variable
+                                        // (i understand it now)
 
   if (next_tail != kbd_head) {
     kbd_buffer[kbd_tail] = c;
     kbd_tail = next_tail;
+    wake_all(&kbd_wait_queue.readers_queue);
   }
 }
 
-char keyboard_dequeue() {
+bool keyboard_dequeue(char *c) {
   if (kbd_head == kbd_tail) {
-    return 0; // if keyboard buffer is empty
+    return false; // if keyboard buffer is empty
   }
 
-  char c = kbd_buffer[kbd_head];
+  *c = kbd_buffer[kbd_head];
   kbd_head = (kbd_head + 1) % KBD_BUFFER_SIZE;
-  return c;
+  return true;
 }
 
 void update_mod_state() {

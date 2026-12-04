@@ -27,6 +27,11 @@ typedef struct task {
   uint32_t remaining_time; // time in ms the task has if it's currently running
 } task_t;
 
+typedef struct {
+  task_t *head;
+  task_t *tail;
+} wait_queue_t;
+
 extern task_t *tasks[MAX_TASKS];
 extern task_t *current_task;
 extern task_t *idle_task;

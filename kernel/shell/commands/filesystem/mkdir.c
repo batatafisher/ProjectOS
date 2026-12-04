@@ -9,16 +9,16 @@ void mk_dir(char *args[], int argc) {
     char *path = args[0];
     char *full_path = get_full_path(path);
     if (strcmp(full_path, "err") == 0) {
-      printf("ERROR: path name too long");
+      printf("ERROR: path name too long\n");
       return;
     }
     int err = mkdir(full_path);
     if (err != NO_ERROR) {
-      printf("ERROR: couldnt create directory");
+      printf("ERROR: couldnt create directory\n");
       return;
     }
 
-    printf("ok");
+    printf("ok\n");
     return;
   }
 

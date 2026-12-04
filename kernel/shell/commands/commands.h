@@ -18,7 +18,7 @@ void mk_dir(char *args[], int argc);
 void cat(char *args[], int argc);
 void put(char *args[], int argc);
 void rm(char *args[], int argc);
-
+void test(char *args[], int argc);
 void heap(char *args[], int argc);
 
 #endif

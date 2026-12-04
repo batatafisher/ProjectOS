@@ -1,2 +1,3 @@
 #include <input/input.h>
-#include <input/keyboard.h>
+
+kbd_queue_t kbd_wait_queue = {0};

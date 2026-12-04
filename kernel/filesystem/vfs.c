@@ -56,7 +56,7 @@ static int fs_close(vfs_file_t *fd) {
 static const file_ops_t fs_file_ops = {fs_read, fs_write, fs_close};
 
 int fd_install(vfs_file_t *file) {
-  for (int i = 0; i < MAX_FILES; i++) {
+  for (int i = 3; i < MAX_FILES; i++) {
     if (!current_proc->fds[i]) {
       current_proc->fds[i] = file;
       return i;
@@ -116,6 +116,7 @@ int open(const char *path, uint32_t flags) {
   file->priv = (void *)(intptr_t)
       fd; // store the underlying filesystem fd as the pointer address
   file->refcount = 1;
+  file->is_static = false;
   int proc_fd = fd_install(file);
   if (proc_fd < 0) {
     kfree(file);
@@ -165,6 +166,8 @@ int close(int fd) { // drop the slot, then the reference
   if (!f)
     return -ERROR_BAD_FD;
   current_proc->fds[fd] = NULL;
+  if (f->is_static)
+    return 0;
   if (--f->refcount > 0)
     return 0;
   int r = f->ops->close(f);
