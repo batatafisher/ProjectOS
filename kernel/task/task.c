@@ -15,7 +15,7 @@ task_t *idle_task;
 const uint64_t stack_guard = 0x10eab47c129ffac8;
 
 void exit_task() {
-  irq_save();
+  cli();
   current_task->state = TASK_ZOMBIE;
   schedule();
   kerror("zombie task rescheduled");
@@ -55,7 +55,7 @@ int new_task(proc_t *process, void (*entry)(void *), void *args) {
     kerror("no space for task stack");
   memcpy(((char *)task->stack + (STACK_PADDING - sizeof(stack_guard))),
          &stack_guard, sizeof(stack_guard));
-  task->parent = process;
+  task->owner = process;
   task->entry = entry;
   task->args = args;
   task->time_slice = TIME_SLICE;

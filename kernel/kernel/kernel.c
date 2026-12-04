@@ -48,7 +48,7 @@ void kernel_main(uint32_t magic, uint32_t mbi_phys) {
   init_processes();
   init_scheduler(&boot_task);
 
-  if (new_task(&kernel_proc, kernel_shell, NULL) < 0)
+  if (new_task(kernel_proc, kernel_shell, NULL) < 0)
     kerror("shell task creation failed");
 
   sti();

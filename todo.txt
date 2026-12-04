@@ -3,15 +3,16 @@ bootloader: done (using grub)
 kernel initialization: done
 tty: done
 better project structure : done (meaty skeleton from osdev.org)
-memory managment: pmm and vmm and a heap allocator
+memory managment: pmm and vmm and a heap allocator (heap needs work)
 gdt: done
 idt: done
 interrupts: done
 keyboard output: done
 badapple: under work
 shell: done for now only have (echo, clear, badapple?, rm, cat, cd, pwd, put, touch, mkdir) commands
-file system: (ext2, vfs) done?
+file system: (ext2, vfs) done? (need more work on indirect blocks, and bugs)
 arch specific variables abstraction: in dev
+scheduler: in dev
 userspace: pending
 
 

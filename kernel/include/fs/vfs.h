@@ -24,14 +24,29 @@
 #define ERROR_PATH_EXEEDED_MAX_DEPTH 17
 #define ERROR_OUT_OF_MEMORY 18
 #define ERROR_STORAGE_DRIVER 19
-#define ERROR_IDK 20
-#define ERROR_TEST 21
+#define ERROR_BAD_FD 20
+#define ERROR_IDK 21
+#define ERROR_TEST 22
 
 typedef struct {
   uint32_t inode;
   uint8_t file_type;
   char name[256];
 } dir_info_t;
+
+typedef struct vfs_file vfs_file_t;
+
+typedef struct {
+  int (*read)(vfs_file_t *fd, uint8_t *buffer, size_t size);
+  int (*write)(vfs_file_t *fd, const uint8_t *buffer, size_t size);
+  int (*close)(vfs_file_t *fd);
+} file_ops_t;
+
+typedef struct vfs_file {
+  file_ops_t *ops;
+  void *priv; // pipe * or an int fd for the underlying filesystem
+  int refcount;
+} vfs_file_t;
 
 int init_fs();
 int create(const char *path);

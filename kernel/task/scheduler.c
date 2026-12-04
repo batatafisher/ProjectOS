@@ -1,4 +1,6 @@
+#include "task/process.h"
 #include <kernel/asmutils.h>
+#include <kernel/mmu.h>
 #include <kernel/panic.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -9,7 +11,7 @@
 static int last_index = 0;
 
 void init_scheduler(task_t *boot) {
-  boot->parent = &kernel_proc;
+  boot->owner = kernel_proc;
   boot->state = TASK_RUNNING;
   boot->time_slice = TIME_SLICE;
   boot->remaining_time = TIME_SLICE;
@@ -30,11 +32,28 @@ void check_stack() {
     kerror("task number %d currupted stack", current_task->id);
 }
 
+void reap_zombies(task_t *current) {
+  for (int i = 0; i < MAX_TASKS; i++) {
+    if (tasks[i] && tasks[i] != idle_task && tasks[i]->state == TASK_ZOMBIE) {
+      task_t *zombie = tasks[i];
+      if (zombie == current)
+        continue; // don't reap the task that is currently running. trust me
+                  // bro, this is a good idea
+      tasks[i] = NULL;
+
+      kfree(zombie->stack);
+      kfree(zombie);
+    }
+  }
+}
+
 void schedule(void) {
   uint32_t flags = irq_save();
   task_t *prev = current_task;
 
   check_stack();
+
+  reap_zombies(prev);
 
   if (prev->state == TASK_RUNNING)
     prev->state = TASK_READY; // it competes again, at the end
@@ -51,11 +70,17 @@ void schedule(void) {
   if (!next)
     next = idle_task; // nothing ready: idle
 
+  if (next->owner != NULL && next->owner != current_proc) {
+    current_proc = next->owner;
+    load_cr3(current_proc->cr3);
+  }
+
   next->state = TASK_RUNNING;
   next->remaining_time = next->time_slice;
   if (next != prev) {
     current_task = next;
-    context_switch(&prev->esp, next->esp); // resumes here when prev runs again
+    context_switch(&prev->esp,
+                   next->esp); // resumes here when prev runs again
   }
   irq_restore(flags);
 }

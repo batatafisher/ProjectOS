@@ -1,9 +1,11 @@
 #include <fs/ext2.h>
 #include <fs/vfs.h>
+#include <kernel/mmu.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <task/task.h>
 
-// === a struct of functions for forward compatibility ===
+// === a struct of functions for future compatibility with other filesystems ===
 typedef struct {
   int (*create)(const char *path);
   int (*mkdir)(const char *path);
@@ -32,6 +34,42 @@ vfs_driver_t ext2 = {.create = create_ext2,
                      .rmdir = remove_dir_ext2};
 
 vfs_driver_t *active_fs = &ext2;
+
+static int fs_read(vfs_file_t *fd, uint8_t *buffer, size_t size) {
+  if (!active_fs || !active_fs->read)
+    return ERROR_FILESYSTEM;
+  return active_fs->read((int)(intptr_t)fd->priv, buffer, size);
+}
+
+static int fs_write(vfs_file_t *fd, const uint8_t *buffer, size_t size) {
+  if (!active_fs || !active_fs->write)
+    return ERROR_FILESYSTEM;
+  return active_fs->write((int)(intptr_t)fd->priv, buffer, size);
+}
+
+static int fs_close(vfs_file_t *fd) {
+  if (!active_fs || !active_fs->close)
+    return ERROR_FILESYSTEM;
+  return active_fs->close((int)(intptr_t)fd->priv);
+}
+
+static const file_ops_t fs_file_ops = {fs_read, fs_write, fs_close};
+
+int fd_install(vfs_file_t *file) {
+  for (int i = 0; i < MAX_FILES; i++) {
+    if (!current_proc->fds[i]) {
+      current_proc->fds[i] = file;
+      return i;
+    }
+  }
+  return -ERROR_FILESYSTEM;
+}
+
+vfs_file_t *fd_get(int fd) {
+  if (fd < 0 || fd >= MAX_FILES)
+    return NULL;
+  return current_proc->fds[fd];
+}
 
 int state(const char *path) {
   if (!active_fs || !active_fs->stat)
@@ -63,23 +101,42 @@ int mkdir(const char *path) {
 
 int open(const char *path, uint32_t flags) {
   if (!active_fs || !active_fs->open)
-    return ERROR_FILESYSTEM;
+    return -ERROR_FILESYSTEM;
 
-  return active_fs->open(path, flags);
+  int fd = active_fs->open(path, flags);
+  if (fd < 0)
+    return fd;
+  struct vfs_file *file = (vfs_file_t *)kmalloc(sizeof(vfs_file_t));
+  if (!file) {
+
+    active_fs->close(fd); // Close the underlying filesystem fd to avoid leaks
+    return -ERROR_OUT_OF_MEMORY;
+  }
+  file->ops = (file_ops_t *)&fs_file_ops;
+  file->priv = (void *)(intptr_t)
+      fd; // store the underlying filesystem fd as the pointer address
+  file->refcount = 1;
+  int proc_fd = fd_install(file);
+  if (proc_fd < 0) {
+    kfree(file);
+    active_fs->close(fd); // Close the underlying filesystem fd to avoid leaks
+    return proc_fd;
+  }
+  return proc_fd;
 }
 
 int read(int fd, uint8_t *buffer, size_t size) {
-  if (!active_fs || !active_fs->read)
-    return ERROR_FILESYSTEM;
-
-  return active_fs->read(fd, buffer, size);
+  vfs_file_t *file = fd_get(fd);
+  if (!file || !file->ops || !file->ops->read)
+    return -ERROR_BAD_FD;
+  return file->ops->read(file, buffer, size);
 }
 
 int write(int fd, const uint8_t *data, size_t size) {
-  if (!active_fs || !active_fs->write)
-    return ERROR_FILESYSTEM;
-
-  return active_fs->write(fd, data, size);
+  vfs_file_t *file = fd_get(fd);
+  if (!file || !file->ops || !file->ops->write)
+    return -ERROR_BAD_FD;
+  return file->ops->write(file, data, size);
 }
 
 int list(const char *path, dir_info_t *out_entries, int max_entries) {
@@ -103,9 +160,14 @@ int rmdir(const char *path) {
   return active_fs->rmdir(path);
 }
 
-int close(int fd) {
-  if (!active_fs || !active_fs->close)
-    return ERROR_FILESYSTEM;
-
-  return active_fs->close(fd);
+int close(int fd) { // drop the slot, then the reference
+  vfs_file_t *f = fd_get(fd);
+  if (!f)
+    return -ERROR_BAD_FD;
+  current_proc->fds[fd] = NULL;
+  if (--f->refcount > 0)
+    return 0;
+  int r = f->ops->close(f);
+  kfree(f);
+  return r;
 }
