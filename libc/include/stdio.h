@@ -14,15 +14,6 @@
 extern "C" {
 #endif
 
-#define INT8_MAX 0x7F
-#define INT16_MAX 0x7FFF
-#define INT32_MAX 0x7FFFFFFF
-#define INT64_MAX 0x7FFFFFFFFFFFFFFF
-#define UINT8_MAX 0xFF
-#define UINT16_MAX 0xFFFF
-#define UINT32_MAX 0xFFFFFFFF
-#define UINT64_MAX 0xFFFFFFFFFFFFFFFF
-
 #define stdin 0
 #define stdout 1
 #define stderr 2

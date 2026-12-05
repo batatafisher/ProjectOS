@@ -245,5 +245,5 @@ vfs_file_t *console_file(int fd) {
 
 void pipe(vfs_file_t *fds) {
   if (!fds)
-    return;
+    return; // TODO: future me please finish this
 }

@@ -17,6 +17,8 @@ typedef struct {
   int (*rmdir)(const char *path);
   int (*close)(int fd);
   int (*stat)(const char *path);
+  int (*truncate)(const char *path, size_t length);
+  int (*ftruncate)(int fd, size_t length);
 
   int (*init_fs)();
 } vfs_driver_t;
@@ -31,7 +33,9 @@ vfs_driver_t ext2 = {.create = create_ext2,
                      .close = close_ext2,
                      .stat = stat_ext2,
                      .init_fs = init_ext2,
-                     .rmdir = remove_dir_ext2};
+                     .rmdir = remove_dir_ext2,
+                     .truncate = truncate_ext2,
+                     .ftruncate = ftruncate_ext2};
 
 vfs_driver_t *active_fs = &ext2;
 
@@ -97,6 +101,20 @@ int mkdir(const char *path) {
     return -ERROR_FILESYSTEM;
 
   return active_fs->mkdir(path);
+}
+
+int truncate(const char *path, size_t length) {
+  if (!active_fs || !active_fs->truncate)
+    return -ERROR_FILESYSTEM;
+
+  return active_fs->truncate(path, length);
+}
+
+int ftruncate(int fd, size_t length) {
+  if (!active_fs || !active_fs->ftruncate)
+    return -ERROR_FILESYSTEM;
+
+  return active_fs->ftruncate(fd, length);
 }
 
 int open(const char *path, uint32_t flags) {

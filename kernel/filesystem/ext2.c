@@ -1,3 +1,4 @@
+#include "fs/vfs.h"
 #include <drivers/ata.h>
 #include <fs/ext2.h>
 #include <kernel/klib.h>
@@ -713,77 +714,99 @@ int create_ext2(const char *path) {
 }
 
 int write_ext2(int fd, const uint8_t *data, size_t size) {
-
   if (fd < 0 || fd >= MAX_FILES || !open_files[fd].used)
     return -ERROR_FILESYSTEM;
 
-  int needed_blocks = (size + BLOCK_SIZE - 1) / BLOCK_SIZE;
+  if (!(open_files[fd].flags & O_WRONLY))
+    return -ERROR_FORBIDDEN;
 
-  if (needed_blocks > 12)
-    return -ERROR_FILE_TOO_BIG;
+  if (size == 0)
+    return 0;
 
   ext2_inodes inode = open_files[fd].inode;
   uint32_t inode_num = open_files[fd].inode_num;
-  size_t bytes_written;
 
   if ((inode.i_mode & 0xF000) == 0x4000)
-    return -ERROR_INVALID_PATH;
-  bool fresh[12] = {false};
-  for (int i = 0; i < needed_blocks; i++) {
-    uint16_t block[BLOCK_SIZE / 2];
+    return -ERROR_EXPECTED_FILE_FOUND_DIR;
 
+  uint32_t write_start = open_files[fd].offset;
+  uint64_t write_end = (uint64_t)write_start + size;
+
+  int start_block = write_start / BLOCK_SIZE;
+  int end_block = (write_end + BLOCK_SIZE - 1) / BLOCK_SIZE;
+
+  if (end_block > 12)
+    return -ERROR_FILE_TOO_BIG;
+
+  size_t bytes_remaining = size;
+  size_t written = 0;
+  size_t block_offset = write_start % BLOCK_SIZE;
+  bool fresh[12] = {false};
+
+  for (int i = start_block; i < end_block; i++) {
+    uint16_t block[BLOCK_SIZE / 2];
     uint32_t datablock_num = inode.i_block[i];
 
     if (datablock_num == 0) {
       datablock_num = allocate_block();
       if (datablock_num == 0) {
-        for (int j = 0; j < i; j++)
+        for (int j = start_block; j < i; j++) {
           if (fresh[j])
             free_block(inode.i_block[j]);
+        }
         return -ERROR_NO_SPACE;
       }
       inode.i_block[i] = datablock_num;
       fresh[i] = true;
     }
 
-    if (i == needed_blocks - 1) {
-      bytes_written = i * BLOCK_SIZE;
-      size_t remaining_bytes = size - bytes_written;
+    size_t space_in_block = BLOCK_SIZE - block_offset;
+    size_t chunk =
+        (bytes_remaining < space_in_block) ? bytes_remaining : space_in_block;
 
-      memcpy(block, data + bytes_written, remaining_bytes);
-      memset((uint8_t *)block + remaining_bytes, 0,
-             BLOCK_SIZE - remaining_bytes);
-    } else {
-      memcpy(block, data + (i * BLOCK_SIZE), BLOCK_SIZE);
+    if (chunk < BLOCK_SIZE) {
+      if (fresh[i]) {
+        memset(block, 0, BLOCK_SIZE);
+      } else {
+        if (!read_block(datablock_num, block))
+          return -ERROR_STORAGE_DRIVER;
+      }
     }
+
+    memcpy((uint8_t *)block + block_offset, data + written, chunk);
 
     if (!write_block(datablock_num, block))
       return -ERROR_STORAGE_DRIVER;
+
+    bytes_remaining -= chunk;
+    written += chunk;
+    block_offset = 0;
   }
 
-  // Update inode metadata
-  int old_blocks = (inode.i_size + BLOCK_SIZE - 1) / BLOCK_SIZE;
-  if (old_blocks > needed_blocks) {
-    for (int i = needed_blocks; i < old_blocks; i++) {
-      if (!free_block(inode.i_block[i]))
-        return -ERROR_STORAGE_DRIVER;
-      inode.i_block[i] = 0;
-    }
+  if (write_end > inode.i_size)
+    inode.i_size = (uint32_t)write_end;
+
+  uint32_t used_blocks = 0;
+  for (int i = 0; i < 12; i++) {
+    if (inode.i_block[i] != 0)
+      used_blocks++;
   }
-  inode.i_size = size;
-  inode.i_blocks = needed_blocks * (BLOCK_SIZE / 512);
+  inode.i_blocks = used_blocks * (BLOCK_SIZE / 512);
 
-  open_files[fd].inode = inode; // to keep the cached inode updated
-
+  open_files[fd].inode = inode;
   if (!write_inode(inode_num, &inode))
     return -ERROR_STORAGE_DRIVER;
 
-  return bytes_written;
+  open_files[fd].offset += written;
+  return written;
 }
 
 int read_ext2(int fd, uint8_t *buffer, size_t size) {
   if (fd < 0 || fd >= MAX_FILES || !open_files[fd].used)
     return -ERROR_FILESYSTEM;
+
+  if (!(open_files[fd].flags & O_RDONLY))
+    return -ERROR_FORBIDDEN;
 
   ext2_inodes inode = open_files[fd].inode;
 
@@ -791,48 +814,149 @@ int read_ext2(int fd, uint8_t *buffer, size_t size) {
   if ((inode.i_mode & 0xF000) == 0x4000)
     return -ERROR_EXPECTED_FILE_FOUND_DIR;
 
+  uint32_t read_start = open_files[fd].offset;
+
+  if (read_start >= inode.i_size)
+    return 0; // EOF
+
   size_t bytes_to_read = size;
-  if (bytes_to_read > inode.i_size) {
-    bytes_to_read = inode.i_size;
+  uint64_t read_end = (uint64_t)bytes_to_read + read_start;
+
+  if (read_end > inode.i_size) {
+    read_end = inode.i_size;
+    bytes_to_read = read_end - read_start;
   }
 
-  int needed_blocks = (bytes_to_read + BLOCK_SIZE - 1) / BLOCK_SIZE;
+  if (bytes_to_read == 0)
+    return 0;
 
-  if (needed_blocks > 12)
+  int start_block = read_start / BLOCK_SIZE;
+  int end_block = (read_end + BLOCK_SIZE - 1) / BLOCK_SIZE;
+
+  if (end_block > 12)
     return -ERROR_FILE_TOO_BIG;
 
   size_t bytes_remaining = bytes_to_read;
   size_t offset = 0;
+  size_t block_offset = read_start % BLOCK_SIZE;
 
-  for (int i = 0; i < needed_blocks; i++) {
+  for (int i = start_block; i < end_block; i++) {
+    size_t space_in_block = BLOCK_SIZE - block_offset;
+    size_t chunk =
+        (bytes_remaining < space_in_block) ? bytes_remaining : space_in_block;
+
     if (inode.i_block[i] == 0) {
-      memset(buffer + offset, 0,
-             (bytes_remaining < BLOCK_SIZE) ? bytes_remaining : BLOCK_SIZE);
+      memset(buffer + offset, 0, chunk);
     } else {
       uint16_t block[BLOCK_SIZE / 2]; // 1024-byte buffer
       if (!read_block(inode.i_block[i], block))
         return -ERROR_STORAGE_DRIVER;
 
-      size_t chunk =
-          (bytes_remaining < BLOCK_SIZE) ? bytes_remaining : BLOCK_SIZE;
-      memcpy(buffer + offset, block, chunk);
+      memcpy(buffer + offset, (uint8_t *)block + block_offset, chunk);
     }
 
-    size_t chunk_read =
-        (bytes_remaining < BLOCK_SIZE) ? bytes_remaining : BLOCK_SIZE;
-    bytes_remaining -= chunk_read;
-    offset += chunk_read;
+    bytes_remaining -= chunk;
+    offset += chunk;
+    block_offset = 0;
   }
 
+  open_files[fd].offset += bytes_to_read;
   return bytes_to_read;
+}
+
+int truncate_inode_ext2(uint32_t inode_num, ext2_inodes *inode, size_t length) {
+  if ((inode->i_mode & 0xF000) == 0x4000)
+    return -ERROR_EXPECTED_FILE_FOUND_DIR;
+
+  if (length > BLOCK_SIZE * 12)
+    return ERROR_FILE_TOO_BIG;
+
+  if (length > inode->i_size) {
+    inode->i_size = length;
+    if (!write_inode(inode_num, inode))
+      return -ERROR_STORAGE_DRIVER;
+    return NO_ERROR;
+  }
+
+  if (length == inode->i_size)
+    return NO_ERROR;
+
+  int start = (length + BLOCK_SIZE - 1) / BLOCK_SIZE;
+
+  for (int i = start; i < 12; i++) {
+    if (inode->i_block[i] != 0) {
+      if (!free_block(inode->i_block[i]))
+        return -ERROR_STORAGE_DRIVER;
+      inode->i_block[i] = 0;
+      inode->i_blocks -= BLOCK_SIZE / 512;
+    }
+  }
+
+  size_t tail = length % BLOCK_SIZE;
+  if (tail != 0 && inode->i_block[start - 1] != 0) {
+    uint16_t block[BLOCK_SIZE / 2];
+    if (!read_block(inode->i_block[start - 1], block))
+      return -ERROR_STORAGE_DRIVER;
+    memset((uint8_t *)block + tail, 0, BLOCK_SIZE - tail);
+    if (!write_block(inode->i_block[start - 1], block))
+      return -ERROR_STORAGE_DRIVER;
+  }
+
+  inode->i_size = length;
+  if (!write_inode(inode_num, inode))
+    return -ERROR_STORAGE_DRIVER;
+  return NO_ERROR;
+}
+
+int truncate_ext2(const char *path, size_t length) {
+  ext2_inodes inode;
+  uint32_t inode_num;
+  int err = resolve_path(path, &inode, &inode_num);
+
+  if (err != NO_ERROR)
+    return err;
+
+  return truncate_inode_ext2(inode_num, &inode, length);
+}
+
+int ftruncate_ext2(int fd, size_t length) {
+  if (fd < 0 || fd >= MAX_FILES || !open_files[fd].used)
+    return -ERROR_FILESYSTEM;
+
+  if (!(open_files[fd].flags & O_WRONLY))
+    return -ERROR_FORBIDDEN;
+
+  ext2_inodes inode = open_files[fd].inode;
+  uint32_t inode_num = open_files[fd].inode_num;
+
+  int err = truncate_inode_ext2(inode_num, &inode, length);
+  if (err != NO_ERROR)
+    return err;
+
+  open_files[fd].inode = inode;
+  return NO_ERROR;
 }
 
 int open_ext2(const char *path, uint32_t flags) {
   ext2_inodes inode;
   uint32_t inode_num;
   int err = resolve_path(path, &inode, &inode_num);
+
+  if (err == -ERROR_FILE_NOT_FOUND && (flags & O_CREATE)) {
+    err = create_ext2(path);
+    if (err != NO_ERROR)
+      return err;
+    err = resolve_path(path, &inode, &inode_num);
+  }
+
   if (err != NO_ERROR)
-    return -err;
+    return err;
+
+  if (flags & O_TRUNC && flags & O_WRONLY) {
+    err = truncate_inode_ext2(inode_num, &inode, 0);
+    if (err != NO_ERROR)
+      return err;
+  }
 
   for (int i = 0; i < MAX_FILES; i++) {
     if (!open_files[i].used) {

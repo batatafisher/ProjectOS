@@ -9,7 +9,7 @@
 void put(char *args[], int argc) {
   if (argc > 1) {
     char *path = args[0];
-    int err;
+    int bytes_written;
     size_t size = 0;
     for (int i = 0; i < argc; i++)
       size += strlen(args[i]) + 1;
@@ -29,12 +29,12 @@ void put(char *args[], int argc) {
       printf("ERROR: path name too long\n");
       return;
     }
-    int fd = open(full_path, 0);
+    int fd = open(full_path, O_WRONLY | O_TRUNC);
     if (fd >= 0) {
-      err = write(fd, (uint8_t *)buffer, strlen(buffer));
+      bytes_written = write(fd, (uint8_t *)buffer, strlen(buffer));
       close(fd);
       kfree(buffer);
-      if (err < 0) {
+      if (bytes_written < 0) {
         printf("ERROR: couldnt write to file\n");
         return;
       }
