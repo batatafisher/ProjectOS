@@ -5,12 +5,13 @@
 #include <task/process.h>
 #endif
 
-char getchar() {
+int getchar() {
 #if defined(__is_libk)
   uint8_t c;
   if (current_proc && current_proc->fds[stdin]) {
     if (read(stdin, &c, 1) == 1)
       return (int)c;
+    return 0;
   } else {
     return EOF;
   }

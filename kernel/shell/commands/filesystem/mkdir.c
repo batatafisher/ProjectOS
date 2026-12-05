@@ -13,7 +13,7 @@ void mk_dir(char *args[], int argc) {
       return;
     }
     int err = mkdir(full_path);
-    if (err != NO_ERROR) {
+    if (err < 0) {
       printf("ERROR: couldnt create directory\n");
       return;
     }

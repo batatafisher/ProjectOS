@@ -192,7 +192,7 @@ int lookup_dir(const char *name, ext2_inodes *inode) {
     if (inode->i_block[b] == 0)
       break;
     if (!read_block(inode->i_block[b], block))
-      return ERROR_STORAGE_DRIVER;
+      return -ERROR_STORAGE_DRIVER;
 
     uint32_t offset = 0;
 
@@ -203,7 +203,7 @@ int lookup_dir(const char *name, ext2_inodes *inode) {
           memcmp(name, entry->name, entry->name_len) == 0) {
 
         if (!read_inode(entry->inode, inode))
-          return ERROR_STORAGE_DRIVER;
+          return -ERROR_STORAGE_DRIVER;
 
         found = 1;
         break;
@@ -217,7 +217,7 @@ int lookup_dir(const char *name, ext2_inodes *inode) {
       break;
   }
   if (!found)
-    return ERROR_DIR_NOT_FOUND;
+    return -ERROR_DIR_NOT_FOUND;
   return NO_ERROR;
 }
 
@@ -315,14 +315,14 @@ int make_dir_entry(const char *name, uint32_t new_inode, ext2_inodes *parent,
       entry->file_type = file_type;
       memcpy(entry->name, name, name_len);
       if (!write_block(new_block_num, block))
-        return ERROR_STORAGE_DRIVER;
-      return NO_ERROR;
+        return -ERROR_STORAGE_DRIVER;
+      return -NO_ERROR;
     }
 
     if (parent->i_block[b] != 0) {
 
       if (!read_block(parent->i_block[b], block))
-        return ERROR_STORAGE_DRIVER;
+        return -ERROR_STORAGE_DRIVER;
 
       uint32_t offset = 0;
 
@@ -331,7 +331,7 @@ int make_dir_entry(const char *name, uint32_t new_inode, ext2_inodes *parent,
         ext2_dir_entry *entry = (ext2_dir_entry *)((uint8_t *)block + offset);
 
         if (entry->rec_len == 0)
-          return ERROR_FILESYSTEM;
+          return -ERROR_FILESYSTEM;
         if (entry->inode == 0) {
           if (entry->rec_len >= needed) {
             entry->inode = new_inode;
@@ -341,9 +341,9 @@ int make_dir_entry(const char *name, uint32_t new_inode, ext2_inodes *parent,
             memcpy(entry->name, name, name_len);
 
             if (!write_block(parent->i_block[b], block))
-              return ERROR_STORAGE_DRIVER;
+              return -ERROR_STORAGE_DRIVER;
 
-            return NO_ERROR;
+            return -NO_ERROR;
           }
         } else {
           uint16_t actual = 8 + ((entry->name_len + 3) & ~3);
@@ -369,7 +369,7 @@ int make_dir_entry(const char *name, uint32_t new_inode, ext2_inodes *parent,
             memcpy(new_entry->name, name, name_len);
 
             if (!write_block(parent->i_block[b], block))
-              return ERROR_STORAGE_DRIVER;
+              return -ERROR_STORAGE_DRIVER;
 
             return NO_ERROR;
           }
@@ -380,7 +380,7 @@ int make_dir_entry(const char *name, uint32_t new_inode, ext2_inodes *parent,
     }
   }
 
-  return ERROR_NO_SPACE;
+  return -ERROR_NO_SPACE;
 }
 
 uint32_t lookup_name(const char *name, const ext2_inodes *parent) {
@@ -415,7 +415,7 @@ int resolve_path(const char *path, ext2_inodes *out_inode,
                  uint32_t *out_inode_num) {
 
   if (!path || path[0] != '/')
-    return ERROR_DIR_NOT_FOUND;
+    return -ERROR_DIR_NOT_FOUND;
 
   uint32_t current_ino = 2;
   ext2_inodes current_inode = fs.root_inode;
@@ -430,7 +430,7 @@ int resolve_path(const char *path, ext2_inodes *out_inode,
 
     // Check if current inode is actually a directory (0x4000 bit mask)
     if ((current_inode.i_mode & 0xF000) != 0x4000) {
-      return ERROR_DIR_NOT_FOUND; // Tried to traverse through a regular file
+      return -ERROR_DIR_NOT_FOUND; // Tried to traverse through a regular file
     }
 
     if (path[p] == '\0') {
@@ -444,7 +444,7 @@ int resolve_path(const char *path, ext2_inodes *out_inode,
         big_good = 1;
         break;
       } else {
-        return UNEXPECTED_ERROR;
+        return -UNEXPECTED_ERROR;
       }
     }
 
@@ -467,22 +467,22 @@ int resolve_path(const char *path, ext2_inodes *out_inode,
       name[j] = path[p + j];
     }
     if (good == 0)
-      return ERROR_FILENAME_TOO_BIG;
+      return -ERROR_FILENAME_TOO_BIG;
 
     uint32_t next_ino = lookup_name(name, &current_inode);
     if (next_ino == 0) {
-      return ERROR_FILE_NOT_FOUND; // Segment not found
+      return -ERROR_FILE_NOT_FOUND; // Segment not found
     }
 
     current_ino = next_ino;
     if (!read_inode(current_ino, &current_inode))
-      return ERROR_STORAGE_DRIVER;
+      return -ERROR_STORAGE_DRIVER;
 
     if (big_good)
       break;
   }
   if (!big_good)
-    return ERROR_PATH_EXEEDED_MAX_DEPTH;
+    return -ERROR_PATH_EXEEDED_MAX_DEPTH;
 
   // Export results
   if (out_inode)
@@ -498,7 +498,7 @@ int split_parent_child(const char *path, char *parent_path, char *name,
   *is_root = false;
 
   if (!path || path[0] != '/')
-    return ERROR_DIR_NOT_FOUND;
+    return -ERROR_DIR_NOT_FOUND;
 
   int len = strlen(path);
   while (len > 1 && path[len - 1] == '/')
@@ -518,20 +518,20 @@ int split_parent_child(const char *path, char *parent_path, char *name,
   }
 
   if (last_slash == -1)
-    return ERROR_DIR_NOT_FOUND;
+    return -ERROR_DIR_NOT_FOUND;
 
   int child_len = len - (last_slash + 1);
   if (child_len <= 0)
-    return ERROR_DIR_NOT_FOUND;
+    return -ERROR_DIR_NOT_FOUND;
   if (child_len > MAX_FILENAME)
-    return ERROR_FILENAME_TOO_BIG;
+    return -ERROR_FILENAME_TOO_BIG;
 
   if (last_slash == 0) {
     parent_path[0] = '/';
     parent_path[1] = '\0';
   } else {
     if (last_slash >= PARENT_PATH_MAX)
-      return ERROR_FILENAME_TOO_BIG;
+      return -ERROR_FILENAME_TOO_BIG;
     memcpy(parent_path, path, last_slash);
     parent_path[last_slash] = '\0';
   }
@@ -590,7 +590,7 @@ int mkdir_ext2(const char *path) {
   if (err != NO_ERROR)
     return err;
   if (is_root)
-    return ERROR_DIR_ALREADY_EXIST;
+    return -ERROR_DIR_ALREADY_EXIST;
 
   ext2_inodes parent_dir;
   uint32_t parent_inode_num;
@@ -599,19 +599,19 @@ int mkdir_ext2(const char *path) {
     return err;
 
   if ((parent_dir.i_mode & 0xF000) != 0x4000)
-    return ERROR_INVALID_PATH;
+    return -ERROR_INVALID_PATH;
 
   if (lookup_name(child_name, &parent_dir) != 0)
-    return ERROR_DIR_ALREADY_EXIST;
+    return -ERROR_DIR_ALREADY_EXIST;
 
   uint32_t new_inode_num = allocate_inode();
   if (new_inode_num == 0)
-    return ERROR_NO_SPACE;
+    return -ERROR_NO_SPACE;
 
   uint32_t dir_block_num = allocate_block();
   if (dir_block_num == 0) {
     free_inode(new_inode_num);
-    return ERROR_NO_SPACE;
+    return -ERROR_NO_SPACE;
   }
 
   ext2_inodes new_inode;
@@ -642,7 +642,7 @@ int mkdir_ext2(const char *path) {
   if (!write_block(dir_block_num, dir_buf)) {
     free_block(dir_block_num);
     free_inode(new_inode_num);
-    return ERROR_STORAGE_DRIVER;
+    return -ERROR_STORAGE_DRIVER;
   }
 
   err = make_dir_entry(child_name, new_inode_num, &parent_dir, 2);
@@ -658,7 +658,7 @@ int mkdir_ext2(const char *path) {
 
   if (!flush_gdt(group) || !write_inode(parent_inode_num, &parent_dir) ||
       !write_inode(new_inode_num, &new_inode)) {
-    return ERROR_STORAGE_DRIVER;
+    return -ERROR_STORAGE_DRIVER;
   }
 
   return NO_ERROR;
@@ -672,7 +672,7 @@ int create_ext2(const char *path) {
   if (err != NO_ERROR)
     return err;
   if (is_root)
-    return ERROR_FILE_ALREADY_EXIST;
+    return -ERROR_FILE_ALREADY_EXIST;
 
   ext2_inodes parent_dir;
   uint32_t parent_inode_num;
@@ -681,14 +681,14 @@ int create_ext2(const char *path) {
     return err;
 
   if ((parent_dir.i_mode & 0xF000) != 0x4000)
-    return ERROR_INVALID_PATH;
+    return -ERROR_INVALID_PATH;
 
   if (lookup_name(child_name, &parent_dir) != 0)
-    return ERROR_FILE_ALREADY_EXIST;
+    return -ERROR_FILE_ALREADY_EXIST;
 
   uint32_t new_inode_num = allocate_inode();
   if (new_inode_num == 0)
-    return ERROR_NO_SPACE;
+    return -ERROR_NO_SPACE;
 
   ext2_inodes new_inode;
   memset(&new_inode, 0, sizeof(ext2_inodes));
@@ -706,7 +706,7 @@ int create_ext2(const char *path) {
 
   if (!write_inode(parent_inode_num, &parent_dir) ||
       !write_inode(new_inode_num, &new_inode)) {
-    return ERROR_STORAGE_DRIVER;
+    return -ERROR_STORAGE_DRIVER;
   }
 
   return NO_ERROR;
@@ -715,18 +715,19 @@ int create_ext2(const char *path) {
 int write_ext2(int fd, const uint8_t *data, size_t size) {
 
   if (fd < 0 || fd >= MAX_FILES || !open_files[fd].used)
-    return ERROR_FILESYSTEM;
+    return -ERROR_FILESYSTEM;
 
   int needed_blocks = (size + BLOCK_SIZE - 1) / BLOCK_SIZE;
 
   if (needed_blocks > 12)
-    return ERROR_FILE_TOO_BIG;
+    return -ERROR_FILE_TOO_BIG;
 
   ext2_inodes inode = open_files[fd].inode;
   uint32_t inode_num = open_files[fd].inode_num;
+  size_t bytes_written;
 
   if ((inode.i_mode & 0xF000) == 0x4000)
-    return ERROR_INVALID_PATH;
+    return -ERROR_INVALID_PATH;
   bool fresh[12] = {false};
   for (int i = 0; i < needed_blocks; i++) {
     uint16_t block[BLOCK_SIZE / 2];
@@ -739,14 +740,14 @@ int write_ext2(int fd, const uint8_t *data, size_t size) {
         for (int j = 0; j < i; j++)
           if (fresh[j])
             free_block(inode.i_block[j]);
-        return ERROR_NO_SPACE;
+        return -ERROR_NO_SPACE;
       }
       inode.i_block[i] = datablock_num;
       fresh[i] = true;
     }
 
     if (i == needed_blocks - 1) {
-      size_t bytes_written = i * BLOCK_SIZE;
+      bytes_written = i * BLOCK_SIZE;
       size_t remaining_bytes = size - bytes_written;
 
       memcpy(block, data + bytes_written, remaining_bytes);
@@ -757,7 +758,7 @@ int write_ext2(int fd, const uint8_t *data, size_t size) {
     }
 
     if (!write_block(datablock_num, block))
-      return ERROR_STORAGE_DRIVER;
+      return -ERROR_STORAGE_DRIVER;
   }
 
   // Update inode metadata
@@ -765,7 +766,7 @@ int write_ext2(int fd, const uint8_t *data, size_t size) {
   if (old_blocks > needed_blocks) {
     for (int i = needed_blocks; i < old_blocks; i++) {
       if (!free_block(inode.i_block[i]))
-        return ERROR_STORAGE_DRIVER;
+        return -ERROR_STORAGE_DRIVER;
       inode.i_block[i] = 0;
     }
   }
@@ -775,9 +776,9 @@ int write_ext2(int fd, const uint8_t *data, size_t size) {
   open_files[fd].inode = inode; // to keep the cached inode updated
 
   if (!write_inode(inode_num, &inode))
-    return ERROR_STORAGE_DRIVER;
+    return -ERROR_STORAGE_DRIVER;
 
-  return NO_ERROR;
+  return bytes_written;
 }
 
 int read_ext2(int fd, uint8_t *buffer, size_t size) {
@@ -856,11 +857,11 @@ int remove_dir_ext2(const char *path) {
   if (err != NO_ERROR)
     return err;
   if (is_root)
-    return ERROR_FORBIDDEN;
+    return -ERROR_FORBIDDEN;
 
   if ((strlen(dir_name) == 1 && dir_name[0] == '.') ||
       (strlen(dir_name) == 2 && dir_name[0] == '.' && dir_name[1] == '.'))
-    return ERROR_INVALID_PATH;
+    return -ERROR_INVALID_PATH;
 
   ext2_inodes parent;
   uint32_t parent_num;
@@ -869,21 +870,21 @@ int remove_dir_ext2(const char *path) {
     return err;
 
   if ((parent.i_mode & 0xF000) != 0x4000)
-    return ERROR_INVALID_PATH;
+    return -ERROR_INVALID_PATH;
 
   uint32_t target_inode_num = lookup_name(dir_name, &parent);
   if (target_inode_num == 0)
-    return ERROR_DIR_NOT_FOUND;
+    return -ERROR_DIR_NOT_FOUND;
   else if (target_inode_num == 2)
-    return ERROR_FORBIDDEN;
+    return -ERROR_FORBIDDEN;
 
   ext2_inodes directory_inode;
   if (!read_inode(target_inode_num, &directory_inode))
-    return ERROR_STORAGE_DRIVER;
+    return -ERROR_STORAGE_DRIVER;
 
   // Verify target is a directory
   if ((directory_inode.i_mode & 0xf000) != 0x4000)
-    return ERROR_NOT_A_DIR;
+    return -ERROR_NOT_A_DIR;
 
   uint16_t block[BLOCK_SIZE / 2];
 
@@ -892,7 +893,7 @@ int remove_dir_ext2(const char *path) {
       break;
 
     if (!read_block(directory_inode.i_block[b], block))
-      return ERROR_STORAGE_DRIVER;
+      return -ERROR_STORAGE_DRIVER;
 
     int offset = 0;
     while (offset < BLOCK_SIZE) {
@@ -905,7 +906,7 @@ int remove_dir_ext2(const char *path) {
         if (!(entry->name_len == 1 && entry->name[0] == '.') &&
             !(entry->name_len == 2 && entry->name[0] == '.' &&
               entry->name[1] == '.')) {
-          return ERROR_DIR_NOT_EMPTY;
+          return -ERROR_DIR_NOT_EMPTY;
         }
       }
 
@@ -919,7 +920,7 @@ int remove_dir_ext2(const char *path) {
       break;
 
     if (!read_block(parent.i_block[b], block))
-      return ERROR_STORAGE_DRIVER;
+      return -ERROR_STORAGE_DRIVER;
 
     int offset = 0;
     ext2_dir_entry *prev_entry = NULL;
@@ -941,7 +942,7 @@ int remove_dir_ext2(const char *path) {
         }
 
         if (!write_block(parent.i_block[b], block))
-          return ERROR_STORAGE_DRIVER;
+          return -ERROR_STORAGE_DRIVER;
 
         entry_removed = 1;
         break;
@@ -953,32 +954,32 @@ int remove_dir_ext2(const char *path) {
   }
 
   if (!entry_removed)
-    return ERROR_DIR_NOT_FOUND;
+    return -ERROR_DIR_NOT_FOUND;
 
   for (int b = 0; b < 12; b++) {
     if (directory_inode.i_block[b] == 0)
       break;
     if (!free_block(directory_inode.i_block[b]))
-      return ERROR_STORAGE_DRIVER;
+      return -ERROR_STORAGE_DRIVER;
     directory_inode.i_block[b] = 0;
   }
 
   parent.i_links_count--;
   if (!write_inode(parent_num, &parent))
-    return ERROR_STORAGE_DRIVER;
+    return -ERROR_STORAGE_DRIVER;
 
   uint32_t group = (target_inode_num - 1) / fs.sb.s_inodes_per_group;
 
   fs.gdt[group].bg_used_dirs_count--;
   if (!flush_gdt(group))
-    return ERROR_STORAGE_DRIVER;
+    return -ERROR_STORAGE_DRIVER;
 
   directory_inode.i_blocks = 0;
   directory_inode.i_links_count = 0;
   directory_inode.i_dtime = 0x5F000000;
   if (!write_inode(target_inode_num, &directory_inode) ||
       !free_inode(target_inode_num)) {
-    return ERROR_STORAGE_DRIVER;
+    return -ERROR_STORAGE_DRIVER;
   }
 
   return NO_ERROR;
@@ -992,7 +993,7 @@ int unlink_ext2(const char *path) {
   if (err != NO_ERROR)
     return err;
   if (is_root)
-    return ERROR_FORBIDDEN;
+    return -ERROR_FORBIDDEN;
 
   ext2_inodes parent;
   uint32_t parent_inode_num;
@@ -1000,7 +1001,7 @@ int unlink_ext2(const char *path) {
   if (err != NO_ERROR)
     return err;
   if ((parent.i_mode & 0xF000) != 0x4000)
-    return ERROR_INVALID_PATH;
+    return -ERROR_INVALID_PATH;
 
   uint16_t block[BLOCK_SIZE / 2];
 
@@ -1009,7 +1010,7 @@ int unlink_ext2(const char *path) {
       break;
 
     if (!read_block(parent.i_block[b], block))
-      return ERROR_STORAGE_DRIVER;
+      return -ERROR_STORAGE_DRIVER;
 
     uint32_t offset = 0;
     ext2_dir_entry *prev_entry = NULL;
@@ -1026,10 +1027,10 @@ int unlink_ext2(const char *path) {
         uint32_t target_inode_num = entry->inode;
         ext2_inodes target_inode;
         if (!read_inode(target_inode_num, &target_inode))
-          return ERROR_STORAGE_DRIVER;
+          return -ERROR_STORAGE_DRIVER;
 
         if ((target_inode.i_mode & 0xf000) == 0x4000)
-          return ERROR_EXPECTED_FILE_FOUND_DIR;
+          return -ERROR_EXPECTED_FILE_FOUND_DIR;
 
         if (prev_entry != NULL) {
           prev_entry->rec_len += entry->rec_len;
@@ -1038,7 +1039,7 @@ int unlink_ext2(const char *path) {
         }
 
         if (!write_block(parent.i_block[b], block))
-          return ERROR_STORAGE_DRIVER;
+          return -ERROR_STORAGE_DRIVER;
 
         target_inode.i_links_count--;
 
@@ -1046,18 +1047,18 @@ int unlink_ext2(const char *path) {
           for (int k = 0; k < 12; k++) {
             if (target_inode.i_block[k] != 0) {
               if (!free_block(target_inode.i_block[k]))
-                return ERROR_STORAGE_DRIVER;
+                return -ERROR_STORAGE_DRIVER;
               target_inode.i_block[k] = 0;
             }
           }
           target_inode.i_dtime = 0x5F000000;
           if (!write_inode(target_inode_num, &target_inode) ||
               !free_inode(target_inode_num)) {
-            return ERROR_STORAGE_DRIVER;
+            return -ERROR_STORAGE_DRIVER;
           }
         } else {
           if (!write_inode(target_inode_num, &target_inode))
-            return ERROR_STORAGE_DRIVER;
+            return -ERROR_STORAGE_DRIVER;
         }
 
         return NO_ERROR;
@@ -1068,7 +1069,7 @@ int unlink_ext2(const char *path) {
     }
   }
 
-  return ERROR_FILE_NOT_FOUND;
+  return -ERROR_FILE_NOT_FOUND;
 }
 
 int list_dir_ext2(const char *path, dir_info_t *out_entries, int max_entries) {
@@ -1124,7 +1125,7 @@ int list_dir_ext2(const char *path, dir_info_t *out_entries, int max_entries) {
 
 int close_ext2(int fd) {
   if (fd < 0 || fd >= MAX_FILES || !open_files[fd].used)
-    return ERROR_FILESYSTEM;
+    return -ERROR_FILESYSTEM;
 
   open_files[fd].used = false;
   return NO_ERROR;

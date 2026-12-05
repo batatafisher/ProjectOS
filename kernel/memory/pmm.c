@@ -45,6 +45,8 @@ void init_pmm(multiboot_info_t *multiboot) {
     multiboot_mmap_entry_t *mmap_entry =
         ((void *)((uintptr_t)(mmap_addr) + KERNEL_VMA));
     if (mmap_entry->type == 1) {
+      // NOTE: these can (theoretically) overflow mmap_entry addr and len are 64
+      // bit while start and end are uintptr (32 bit). but we are fine so far
       uintptr_t start = (mmap_entry->addr + PAGE_SIZE - 1) &
                         ~(uintptr_t)(PAGE_SIZE - 1); // round start UP
       uintptr_t end = (mmap_entry->addr + mmap_entry->len) &

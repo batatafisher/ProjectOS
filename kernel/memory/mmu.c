@@ -132,10 +132,14 @@ void *kmalloc(size_t heap_size) {
 }
 
 void *kcalloc(size_t count, size_t size) {
-  void *addr = kmalloc(count * size);
+  uint64_t full_size = count * size;
+  if (full_size > UINT32_MAX)
+    return NULL;
+
+  void *addr = kmalloc((uint32_t)full_size);
   if (addr == NULL)
     return addr;
-  memset(addr, 0, count * size);
+  memset(addr, 0, (uint32_t)full_size);
   return addr;
 }
 

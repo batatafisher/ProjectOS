@@ -179,7 +179,7 @@ void shell(char *command) {
     }
     command_registry[i].command(argv + 1, argc - 1);
   }
-
+  clear_shell_buffer();
   return;
 }
 
@@ -198,5 +198,8 @@ void run_shell() {
     if (!buffer)
       abort();
   }
-  shell(buffer);
+  if (buffer)
+    shell(buffer);
+  else
+    printf("error while handling input");
 }

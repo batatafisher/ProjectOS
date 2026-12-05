@@ -244,4 +244,6 @@ vfs_file_t *console_file(int fd) {
 }
 
 void pipe(vfs_file_t *fds) {
-} // the master functions that will handle pipes creation
+  if (!fds)
+    return;
+}

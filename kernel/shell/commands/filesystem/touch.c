@@ -13,7 +13,7 @@ void touch(char *args[], int argc) {
       return;
     }
     int err = create(full_path);
-    if (err != NO_ERROR) {
+    if (err < 0) {
       printf("ERROR: couldnt create file\n");
       return;
     }

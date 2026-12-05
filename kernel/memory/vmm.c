@@ -55,7 +55,8 @@ void map_page(void *physaddr, void *virtualaddr, unsigned int flags) {
         ((unsigned long)pmm_page) | (flags & (PAGE_SIZE - 1)) | 0x01; // Present
     unsigned long *pt = PT_VADDR(pdindex);
     for (int i = 0; i < 1024; i++) {
-      pt[i] = 0; // Initialize the new page table entry to 0
+      pt[i] =
+          0; // NOTE: if the writable bit is not set on flags this will fault
     }
   }
 

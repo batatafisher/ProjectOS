@@ -34,7 +34,7 @@ void put(char *args[], int argc) {
       err = write(fd, (uint8_t *)buffer, strlen(buffer));
       close(fd);
       kfree(buffer);
-      if (err != NO_ERROR) {
+      if (err < 0) {
         printf("ERROR: couldnt write to file\n");
         return;
       }

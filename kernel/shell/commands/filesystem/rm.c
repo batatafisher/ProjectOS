@@ -21,7 +21,7 @@ void rm(char *args[], int argc) {
     else
       err = stat;
 
-    if (err != NO_ERROR) {
+    if (err < NO_ERROR) {
       printf("ERROR: connot remove file\n");
       return;
     }

@@ -37,19 +37,19 @@ vfs_driver_t *active_fs = &ext2;
 
 static int fs_read(vfs_file_t *fd, uint8_t *buffer, size_t size) {
   if (!active_fs || !active_fs->read)
-    return ERROR_FILESYSTEM;
+    return -ERROR_FILESYSTEM;
   return active_fs->read((int)(intptr_t)fd->priv, buffer, size);
 }
 
 static int fs_write(vfs_file_t *fd, const uint8_t *buffer, size_t size) {
   if (!active_fs || !active_fs->write)
-    return ERROR_FILESYSTEM;
+    return -ERROR_FILESYSTEM;
   return active_fs->write((int)(intptr_t)fd->priv, buffer, size);
 }
 
 static int fs_close(vfs_file_t *fd) {
   if (!active_fs || !active_fs->close)
-    return ERROR_FILESYSTEM;
+    return -ERROR_FILESYSTEM;
   return active_fs->close((int)(intptr_t)fd->priv);
 }
 
@@ -80,21 +80,21 @@ int state(const char *path) {
 
 int init_fs() {
   if (!active_fs || !active_fs->init_fs)
-    return ERROR_FILESYSTEM;
+    return -ERROR_FILESYSTEM;
 
   return active_fs->init_fs();
 }
 
 int create(const char *path) {
   if (!active_fs || !active_fs->create)
-    return ERROR_FILESYSTEM;
+    return -ERROR_FILESYSTEM;
 
   return active_fs->create(path);
 }
 
 int mkdir(const char *path) {
   if (!active_fs || !active_fs->mkdir)
-    return ERROR_FILESYSTEM;
+    return -ERROR_FILESYSTEM;
 
   return active_fs->mkdir(path);
 }
@@ -142,21 +142,21 @@ int write(int fd, const uint8_t *data, size_t size) {
 
 int list(const char *path, dir_info_t *out_entries, int max_entries) {
   if (!active_fs || !active_fs->list)
-    return ERROR_FILESYSTEM;
+    return -ERROR_FILESYSTEM;
 
   return active_fs->list(path, out_entries, max_entries);
 }
 
 int unlink(const char *path) {
   if (!active_fs || !active_fs->unlink)
-    return ERROR_FILESYSTEM;
+    return -ERROR_FILESYSTEM;
 
   return active_fs->unlink(path);
 }
 
 int rmdir(const char *path) {
   if (!active_fs || !active_fs->rmdir)
-    return ERROR_FILESYSTEM;
+    return -ERROR_FILESYSTEM;
 
   return active_fs->rmdir(path);
 }

@@ -20,6 +20,7 @@ typedef struct pipe {
   int writers;
 
   wait_queue_t readers_wait;
+  wait_queue_t writers_wait;
 
 } pipe_t;
 
