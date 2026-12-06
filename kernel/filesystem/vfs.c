@@ -142,11 +142,12 @@ vfs_file_t *file_get(int fd) {
   return file;
 }
 
-void file_put(vfs_file_t *file) {
+int file_put(vfs_file_t *file) {
   if (!file)
-    return;
+    return -ERROR_BAD_FD;
 
   int flags = irq_save();
+  int err = NO_ERROR;
 
   if (file->refcount <= 0) {
     irq_restore(flags);
@@ -159,10 +160,11 @@ void file_put(vfs_file_t *file) {
 
   if (destroy) {
     if (file->ops && file->ops->close)
-      file->ops->close(file);
+      err = file->ops->close(file);
 
     kfree(file);
   }
+  return err;
 }
 
 int state(const char *path) {
@@ -370,6 +372,5 @@ int close(int fd) {
 
   irq_restore(flags);
 
-  file_put(file);
-  return 0;
+  return file_put(file);
 }

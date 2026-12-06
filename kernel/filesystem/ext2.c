@@ -1174,6 +1174,9 @@ int remove_dir_ext2(const char *path) {
   } else if (target_inode_num == 2) {
     inode_put(inode);
     return -ERROR_FORBIDDEN;
+  } else if (is_open(target_inode_num)) {
+    inode_put(inode);
+    return -ERROR_FORBIDDEN;
   }
 
   ext2_inodes directory_inode;
