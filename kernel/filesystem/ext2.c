@@ -869,7 +869,7 @@ int truncate_inode_ext2(uint32_t inode_num, ext2_inodes *inode, size_t length) {
     return -ERROR_EXPECTED_FILE_FOUND_DIR;
 
   if (length > BLOCK_SIZE * 12)
-    return ERROR_FILE_TOO_BIG;
+    return -ERROR_FILE_TOO_BIG;
 
   if (length > inode->i_size) {
     inode->i_size = length;
@@ -940,6 +940,10 @@ int ftruncate_ext2(int fd, size_t length) {
 int open_ext2(const char *path, uint32_t flags) {
   ext2_inodes inode;
   uint32_t inode_num;
+
+  if (!flags)
+    return -ERROR_FORBIDDEN;
+
   int err = resolve_path(path, &inode, &inode_num);
 
   if (err == -ERROR_FILE_NOT_FOUND && (flags & O_CREATE)) {

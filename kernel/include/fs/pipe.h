@@ -25,5 +25,6 @@ typedef struct pipe {
 } pipe_t;
 
 vfs_file_t *console_file(int fd);
+int pipe_connect(vfs_file_t *read_end, vfs_file_t *write_end);
 
 #endif

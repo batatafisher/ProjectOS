@@ -1,3 +1,4 @@
+#include "fs/vfs.h"
 #include <fs/pipe.h>
 #include <input/input.h>
 #include <input/keyboard.h>
@@ -31,6 +32,7 @@ static int pipe_read(vfs_file_t *fd, uint8_t *buffer, size_t size) {
     pipe->head = (pipe->head + 1) % PIPE_SIZE;
     pipe->count--;
   }
+  wake_all(&pipe->writers_wait);
   irq_restore(flags);
 
   return bytes_read;
@@ -41,6 +43,9 @@ static int pipe_write(vfs_file_t *fd, const uint8_t *buffer, size_t size) {
   if (!pipe || !buffer)
     return -ERROR_BAD_FD;
 
+  if (size == 0)
+    return 0;
+
   int flags = irq_save();
   if (pipe->readers == 0) {
     irq_restore(flags);
@@ -48,14 +53,24 @@ static int pipe_write(vfs_file_t *fd, const uint8_t *buffer, size_t size) {
   }
 
   size_t bytes_written = 0;
-  while (bytes_written < size && pipe->count < PIPE_SIZE) {
-    size_t tail = (pipe->head + pipe->count) % PIPE_SIZE;
-    pipe->buffer[tail] = buffer[bytes_written++];
-    pipe->count++;
-  }
+  while (bytes_written < size) {
+    while (pipe->count == PIPE_SIZE) {
+      wait(&pipe->writers_wait);
+      if (pipe->readers == 0) {
+        irq_restore(flags);
+        return -BROKEN_PIPE;
+      }
+    }
 
-  if (bytes_written > 0)
-    wake_all(&pipe->readers_wait);
+    while (bytes_written < size && pipe->count < PIPE_SIZE) {
+      size_t tail = (pipe->head + pipe->count) % PIPE_SIZE;
+      pipe->buffer[tail] = buffer[bytes_written++];
+      pipe->count++;
+    }
+
+    if (bytes_written > 0)
+      wake_all(&pipe->readers_wait);
+  }
 
   irq_restore(flags);
 
@@ -112,6 +127,8 @@ static int close_pipe_r(vfs_file_t *fd) {
     return -ERROR_BAD_FD;
   uint32_t flag = irq_save();
   pipe->readers--;
+  if (pipe->readers == 0)
+    wake_all(&pipe->writers_wait);
   if (pipe->readers == 0 && pipe->writers == 0) {
     kfree(pipe->buffer);
     kfree(pipe);

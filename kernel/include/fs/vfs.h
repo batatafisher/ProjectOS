@@ -69,4 +69,6 @@ int rmdir(const char *path);
 int close(int fd);
 int state(const char *path);
 
+int fd_install(vfs_file_t *file); // for testing
+
 #endif
