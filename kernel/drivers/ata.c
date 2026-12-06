@@ -1,5 +1,38 @@
 #include <drivers/ata.h>
 #include <kernel/asmutils.h>
+#include <kernel/panic.h>
+#include <task/scheduler.h>
+#include <task/task.h>
+
+static task_t *ata_owner = NULL;
+static int depth = 0;
+static wait_queue_t ata_wait = {0};
+
+static void ata_lock(void) {
+  uint32_t flags = irq_save();
+  while (ata_owner != NULL && ata_owner != current_task)
+    wait(&ata_wait);
+  ata_owner = current_task;
+  depth++;
+  irq_restore(flags);
+}
+
+static void ata_unlock(void) {
+  uint32_t flags = irq_save();
+
+  if (ata_owner != current_task || depth <= 0) {
+    irq_restore(flags);
+    kerror("ata driver mutex ownership violation");
+    return;
+  }
+
+  if (--depth == 0) {
+    ata_owner = NULL;
+    wake_all(&ata_wait);
+  }
+
+  irq_restore(flags);
+}
 
 static bool ata_wait_ready(uint16_t dcr) {
   for (uint32_t i = 0; i < 10000000; i++)
@@ -49,9 +82,11 @@ pior_l:
   while (1) {
     uint8_t status = inb(port + 7);
     if (status & 0x80)
-      continue; // BSY flag set
+      continue;
     if (status & 0x21)
-      return false; // ERR or DF set
+      return false;
+    if (!(status & 0x08))
+      continue;
     break;
   }
 
@@ -107,6 +142,8 @@ pior_l:
       continue;
     if (status & 0x21)
       return false;
+    if (!(status & 0x08))
+      continue;
     break;
   }
 
@@ -134,27 +171,39 @@ data_rdy:
 // returns true (Zero flag set) on success, false (Carry set) on failure
 bool read_ata_st(int32_t *sectors, uint16_t **dest, const driverdata_t *dd,
                  uint32_t *lba) {
+  ata_lock();
   if (*sectors < 0) {
     srst_ata_st(dd->dcr);
     *sectors = 0;
+    ata_unlock();
     return true;
   }
 
-  if (*sectors > 0x3fffff)
+  if (*sectors > 0x3fffff) {
+    ata_unlock();
     return false;
+  }
 
   // verify boundaries against partition limits
   uint32_t max_sectors = dd->prtlen - 1;
-  if (*lba > max_sectors)
+  if (*lba > max_sectors) {
+    ata_unlock();
     return false;
-  if ((uint32_t)*sectors > max_sectors)
+  }
+  if ((uint32_t)*sectors > max_sectors) {
+    ata_unlock();
     return false;
-  if (*lba > (max_sectors - *sectors + 1))
+  }
+  if (*lba > (max_sectors - *sectors + 1)) {
+    ata_unlock();
     return false;
+  }
 
   // check the bsy and drq bits -- both must be clear
-  if (!ata_wait_ready(dd->dcr))
+  if (!ata_wait_ready(dd->dcr)) {
+    ata_unlock();
     return false;
+  }
 
   // if lba > 28bit or stlba > 28bit or total exceeds 28bit, use 48 bit
   uint64_t bounds_check = (uint64_t)*lba + dd->stLBA + *sectors;
@@ -164,10 +213,12 @@ bool read_ata_st(int32_t *sectors, uint16_t **dest, const driverdata_t *dd,
     bool success = use_48bit ? pio48_read((uint32_t *)sectors, dest, dd, lba)
                              : pio28_read((uint32_t *)sectors, dest, dd, lba);
 
-    if (!success)
+    if (!success) {
+      ata_unlock();
       return false;
+    }
   }
-
+  ata_unlock();
   return true;
 }
 
@@ -196,9 +247,11 @@ pior_l:
   while (1) {
     uint8_t status = inb(port + 7);
     if (status & 0x80)
-      continue; // BSY flag set
+      continue;
     if (status & 0x21)
-      return false; // ERR or DF set
+      return false;
+    if (!(status & 0x08))
+      continue;
     break;
   }
 
@@ -255,6 +308,8 @@ pior_l:
       continue;
     if (status & 0x21)
       return false;
+    if (!(status & 0x08))
+      continue;
     break;
   }
 
@@ -280,27 +335,39 @@ data_rdy:
 
 bool write_ata_st(int32_t *sectors, const uint16_t **source,
                   const driverdata_t *dd, uint32_t *lba) {
+  ata_lock();
   if (*sectors < 0) {
     srst_ata_st(dd->dcr);
     *sectors = 0;
+    ata_unlock();
     return true;
   }
 
-  if (*sectors > 0x3fffff)
+  if (*sectors > 0x3fffff) {
+    ata_unlock();
     return false;
+  }
 
   // verify boundaries against partition limits
   uint32_t max_sectors = dd->prtlen - 1;
-  if (*lba > max_sectors)
+  if (*lba > max_sectors) {
+    ata_unlock();
     return false;
-  if ((uint32_t)*sectors > max_sectors)
+  }
+  if ((uint32_t)*sectors > max_sectors) {
+    ata_unlock();
     return false;
-  if (*lba > (max_sectors - *sectors + 1))
+  }
+  if (*lba > (max_sectors - *sectors + 1)) {
+    ata_unlock();
     return false;
+  }
 
   // check the bsy and drq bits -- both must be clear
-  if (!ata_wait_ready(dd->dcr))
+  if (!ata_wait_ready(dd->dcr)) {
+    ata_unlock();
     return false;
+  }
 
   // if lba > 28bit or stlba > 28bit or total exceeds 28bit, use 48 bit
   uint64_t bounds_check = (uint64_t)*lba + dd->stLBA + *sectors;
@@ -311,9 +378,11 @@ bool write_ata_st(int32_t *sectors, const uint16_t **source,
                        ? pio48_write((uint32_t *)sectors, source, dd, lba)
                        : pio28_write((uint32_t *)sectors, source, dd, lba);
 
-    if (!success)
+    if (!success) {
+      ata_unlock();
       return false;
+    }
   }
-
+  ata_unlock();
   return true;
 }

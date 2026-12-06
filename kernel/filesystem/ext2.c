@@ -122,11 +122,13 @@ static ext2_icache_t *icache_find(uint32_t inode_num) {
 }
 
 static ext2_icache_t *icache_victim(void) {
-  ext2_icache_t *least_used = &icache[0];
+  ext2_icache_t *least_used = NULL;
   for (int i = 0; i < MAX_ICACHE; i++) {
     if (!icache[i].valid)
       return &icache[i];
-    if (least_used->usage > icache[i].usage && icache[i].ref == 0)
+    if (!least_used && icache[i].ref == 0)
+      least_used = &icache[i];
+    if (least_used && least_used->usage > icache[i].usage && icache[i].ref == 0)
       least_used = &icache[i];
   }
   return least_used;
@@ -135,15 +137,19 @@ static ext2_icache_t *icache_victim(void) {
 static void icache_put(uint32_t inode_num, ext2_inodes *inode) {
   ext2_icache_t *free_slot = icache_find(inode_num);
 
-  if (!free_slot)
+  if (!free_slot) {
     free_slot = icache_victim();
+    if (!free_slot)
+      return;
+    free_slot->ref = 0;
+    free_slot->usage = 0;
+    free_slot->inode_num = inode_num;
+
+    free_slot->unlinked = false;
+  }
 
   free_slot->valid = true;
   free_slot->inode = *inode;
-  free_slot->inode_num = inode_num;
-  free_slot->usage = 0;
-  free_slot->ref = 1;
-  free_slot->unlinked = false;
 }
 
 static void icache_invalidate(uint32_t inode_num) {
@@ -835,8 +841,10 @@ int create_ext2(const char *path) {
 
   if (!write_inode(parent_inode_num, parent_dir) ||
       !write_inode(new_inode_num, &new_inode)) {
+    inode_put(inode);
     return -ERROR_STORAGE_DRIVER;
   }
+  inode_put(inode);
 
   return NO_ERROR;
 }
@@ -1051,7 +1059,9 @@ int truncate_ext2(const char *path, size_t length) {
 
   inode = &cached_inode->inode;
 
-  return truncate_inode_ext2(inode_num, inode, length);
+  err = truncate_inode_ext2(inode_num, inode, length);
+  inode_put(cached_inode);
+  return err;
 }
 
 int ftruncate_ext2(int fd, size_t length) {

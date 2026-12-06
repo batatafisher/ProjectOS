@@ -527,8 +527,11 @@ static int test_fs_concurrent_read(void) {
   return ok;
 }
 
+/* ---------- Test C (Hardened): Forced open -> O_TRUNC -> read overlap
+ * ---------- */
 typedef struct {
   const char *path;
+  volatile int reader_opened;
   volatile int writer_done;
   volatile int reader_done;
   volatile int ok;
@@ -536,15 +539,22 @@ typedef struct {
 
 static void fs_trunc_writer(void *arg) {
   fs_race_ctx_t *ctx = (fs_race_ctx_t *)arg;
+  while (!ctx->reader_opened)
+    schedule();
+
   int fd = open(ctx->path, O_WRONLY | O_TRUNC);
   if (fd < 0) {
+    printf("  [ERR] fs_race: writer open O_TRUNC failed (%d)\n", fd);
     ctx->ok = 0;
     ctx->writer_done = 1;
     return;
   }
   const char *msg = "NEW_DATA";
-  if (write(fd, (const uint8_t *)msg, 8) != 8)
+  int w = write(fd, (const uint8_t *)msg, 8);
+  if (w != 8) {
+    printf("  [ERR] fs_race: writer write returned %d\n", w);
     ctx->ok = 0;
+  }
   close(fd);
   ctx->writer_done = 1;
 }
@@ -553,23 +563,29 @@ static void fs_stale_reader(void *arg) {
   fs_race_ctx_t *ctx = (fs_race_ctx_t *)arg;
   int fd = open(ctx->path, O_RDONLY);
   if (fd < 0) {
+    printf("  [ERR] fs_race: reader open failed (%d)\n", fd);
     ctx->ok = 0;
+    ctx->reader_opened = 1;
     ctx->reader_done = 1;
     return;
   }
+  ctx->reader_opened = 1;
 
-  // Wait until the other task truncates & overwrites the same file
   while (!ctx->writer_done)
     schedule();
 
   uint8_t buf[32];
   int r = read(fd, buf, sizeof(buf) - 1);
   if (r != 8) {
+    printf("  [ERR] fs_race: reader got %d bytes (expected 8)\n", r);
     ctx->ok = 0;
   } else {
     buf[r] = '\0';
-    if (strcmp((char *)buf, "NEW_DATA") != 0)
+    if (strcmp((char *)buf, "NEW_DATA") != 0) {
+      printf("  [ERR] fs_race: reader got '%s' (expected 'NEW_DATA')\n",
+             (char *)buf);
       ctx->ok = 0;
+    }
   }
 
   close(fd);
@@ -585,13 +601,16 @@ static int test_fs_concurrent_open_write_read(void) {
     if (fd >= 0)
       close(fd);
     unlink(path);
-    printf("[FAIL] fs_stale_inode: seed failed\n");
+    printf("[FAIL] fs_concurrent_open_write_read: seed failed\n");
     return 0;
   }
   close(fd);
 
-  fs_race_ctx_t ctx = {
-      .path = path, .writer_done = 0, .reader_done = 0, .ok = 1};
+  fs_race_ctx_t ctx = {.path = path,
+                       .reader_opened = 0,
+                       .writer_done = 0,
+                       .reader_done = 0,
+                       .ok = 1};
   new_task(kernel_proc, fs_stale_reader, &ctx);
   new_task(kernel_proc, fs_trunc_writer, &ctx);
 
@@ -601,6 +620,309 @@ static int test_fs_concurrent_open_write_read(void) {
   unlink(path);
   printf("[%s] fs_concurrent_open_write_read\n", ctx.ok ? "PASS" : "FAIL");
   return ctx.ok;
+}
+
+/* ---------- Test H (Hardened): Saturation + slot release/re-open ---------- */
+#define SAT_TRY 40
+static int test_fs_cache_saturation(void) {
+  int fds[SAT_TRY];
+  int opened = 0;
+  int ok = 1;
+  char nm[10] = "/s/00";
+
+  mkdir("/s");
+  for (int i = 0; i < SAT_TRY; i++) {
+    nm[3] = (char)('0' + i / 10);
+    nm[4] = (char)('0' + i % 10);
+    unlink(nm);
+    int fd = open(nm, O_CREATE | O_WRONLY | O_TRUNC);
+    if (fd < 0) {
+      printf("  [ERR] fs_sat: seed open %s failed (%d)\n", nm, fd);
+      ok = 0;
+      break;
+    }
+    uint8_t v = (uint8_t)(0x40 + i);
+    if (write(fd, &v, 1) != 1)
+      ok = 0;
+    close(fd);
+  }
+
+  for (int i = 0; i < SAT_TRY; i++) {
+    nm[3] = (char)('0' + i / 10);
+    nm[4] = (char)('0' + i % 10);
+    int fd = open(nm, O_RDONLY);
+    if (fd < 0)
+      break;
+    fds[opened++] = fd;
+  }
+
+  if (opened == 0 || opened == SAT_TRY) {
+    printf("  [ERR] fs_sat: unexpected opened=%d\n", opened);
+    ok = 0;
+  }
+
+  // Opening one more while saturated must fail cleanly
+  int extra = open("/s/00", O_RDONLY);
+  if (extra >= 0) {
+    printf("  [ERR] fs_sat: extra open succeeded unexpectedly (%d)\n", extra);
+    close(extra);
+    ok = 0;
+  }
+
+  // Free one slot and verify we can immediately open another file
+  if (opened > 0) {
+    close(fds[opened - 1]);
+    fds[opened - 1] = open("/s/00", O_RDONLY);
+    if (fds[opened - 1] < 0) {
+      printf("  [ERR] fs_sat: re-open after close failed (%d)\n",
+             fds[opened - 1]);
+      ok = 0;
+      opened--;
+    } else {
+      uint8_t v = 0;
+      if (read(fds[opened - 1], &v, 1) != 1 || v != 0x40) {
+        printf("  [ERR] fs_sat: re-opened fd read wrong byte 0x%x\n", v);
+        ok = 0;
+      }
+    }
+  }
+
+  for (int i = 0; i < opened - 1; i++) {
+    uint8_t v = 0;
+    int r = read(fds[i], &v, 1);
+    if (r != 1 || v != (uint8_t)(0x40 + i)) {
+      printf("  [ERR] fs_sat: fd[%d] read=%d val=0x%x (exp 0x%x)\n", i, r, v,
+             0x40 + i);
+      ok = 0;
+    }
+    close(fds[i]);
+  }
+  if (opened > 0)
+    close(fds[opened - 1]);
+
+  for (int i = 0; i < SAT_TRY; i++) {
+    nm[3] = (char)('0' + i / 10);
+    nm[4] = (char)('0' + i % 10);
+    unlink(nm);
+  }
+  rmdir("/s");
+
+  printf("[%s] fs_cache_saturation (held %d open)\n", ok ? "PASS" : "FAIL",
+         opened);
+  return ok;
+}
+
+/* ---------- Test I (Hardened): 2 open fds + unlink + recreate same name
+ * ---------- */
+static int test_fs_unlink_while_open(void) {
+  const char *path = "/ic_unlink.txt";
+  uint8_t buf[32];
+  int ok = 1;
+
+  unlink(path);
+
+  int fd_seed = open(path, O_CREATE | O_WRONLY | O_TRUNC);
+  if (fd_seed < 0 || write(fd_seed, (const uint8_t *)"HELLO", 5) != 5) {
+    if (fd_seed >= 0)
+      close(fd_seed);
+    unlink(path);
+    printf("[FAIL] fs_unlink_while_open: seed failed\n");
+    return 0;
+  }
+  close(fd_seed);
+
+  int fd1 = open(path, O_RDWR);
+  int fd2 = open(path, O_RDONLY);
+  if (fd1 < 0 || fd2 < 0) {
+    if (fd1 >= 0)
+      close(fd1);
+    if (fd2 >= 0)
+      close(fd2);
+    unlink(path);
+    printf("[FAIL] fs_unlink_while_open: open failed (%d, %d)\n", fd1, fd2);
+    return 0;
+  }
+
+  int u = unlink(path);
+  if (u < 0) {
+    printf("  [ERR] fs_unlink_while_open: unlink failed (%d)\n", u);
+    ok = 0;
+  }
+
+  // Recreate the SAME path with different data while fd1 & fd2 stay open
+  int fd_new = open(path, O_CREATE | O_RDWR | O_TRUNC);
+  if (fd_new < 0 || write(fd_new, (const uint8_t *)"BRAND_NEW", 9) != 9) {
+    printf("  [ERR] fs_unlink_while_open: recreate same path failed (%d)\n",
+           fd_new);
+    ok = 0;
+  }
+  if (fd_new >= 0)
+    close(fd_new);
+
+  // fd1 writes "P!" at offset 0 -> "P!LLO", fd2 must still see old unlinked
+  // inode
+  int w = write(fd1, (const uint8_t *)"P!", 2);
+  if (w != 2) {
+    printf("  [ERR] fs_unlink_while_open: write on unlinked fd1 returned %d\n",
+           w);
+    ok = 0;
+  }
+  close(fd1); // fd2 is still open, so unlinked inode must NOT be freed yet
+
+  int r2 = read(fd2, buf, sizeof(buf) - 1);
+  if (r2 != 5 || memcmp(buf, "P!LLO", 5) != 0) {
+    printf("  [ERR] fs_unlink_while_open: fd2 read %d bytes (exp 5 'P!LLO')\n",
+           r2);
+    ok = 0;
+  }
+  close(fd2); // last ref dropped -> now unlinked inode reclaims
+
+  // Verify the new file at `path` was untouched by fd1/fd2
+  fd_new = open(path, O_RDONLY);
+  if (fd_new < 0) {
+    printf("  [ERR] fs_unlink_while_open: reopen new path failed (%d)\n",
+           fd_new);
+    ok = 0;
+  } else {
+    int rn = read(fd_new, buf, sizeof(buf) - 1);
+    if (rn != 9 || memcmp(buf, "BRAND_NEW", 9) != 0) {
+      printf("  [ERR] fs_unlink_while_open: new path corrupted (rn=%d)\n", rn);
+      ok = 0;
+    }
+    close(fd_new);
+  }
+
+  unlink(path);
+  printf("[%s] fs_unlink_while_open\n", ok ? "PASS" : "FAIL");
+  return ok;
+}
+
+/* ---------- Test J (Hardened): Multi-block ref survives update + churn
+ * ---------- */
+#define REF_UPD_BYTES 2500
+static int test_fs_ref_survives_update(void) {
+  const char *kept = "/ic_keep_update.txt";
+  const char *churn_dir = "/ku";
+  char nm[12] = "/ku/00";
+  uint8_t payload[250];
+  uint8_t buf[250];
+  int ok = 1;
+
+  unlink(kept);
+  mkdir(churn_dir);
+
+  int seed = open(kept, O_CREATE | O_WRONLY | O_TRUNC);
+  if (seed < 0)
+    return 0;
+  memset(payload, 'X', sizeof(payload));
+  for (int b = 0; b < 10; b++) {
+    if (write(seed, payload, sizeof(payload)) != sizeof(payload))
+      ok = 0;
+  }
+  close(seed);
+
+  int fd_keep = open(kept, O_RDONLY);
+  int fd_update = open(kept, O_WRONLY);
+  if (fd_keep < 0 || fd_update < 0) {
+    ok = 0;
+    goto cleanup;
+  }
+
+  for (int b = 0; b < 10; b++) {
+    for (size_t i = 0; i < sizeof(payload); i++)
+      payload[i] = (uint8_t)((b * 250 + i) & 0xFF);
+    if (write(fd_update, payload, sizeof(payload)) != sizeof(payload))
+      ok = 0;
+  }
+  close(fd_update);
+  fd_update = -1;
+
+  for (int i = 0; i < 40; i++) {
+    nm[4] = (char)('0' + i / 10);
+    nm[5] = (char)('0' + i % 10);
+    int fd = open(nm, O_CREATE | O_WRONLY | O_TRUNC);
+    if (fd < 0) {
+      ok = 0;
+      continue;
+    }
+    uint8_t tag = (uint8_t)i;
+    if (write(fd, &tag, 1) != 1)
+      ok = 0;
+    close(fd);
+  }
+
+  size_t recvd = 0;
+  int r;
+  while ((r = read(fd_keep, buf, sizeof(buf))) > 0) {
+    for (int i = 0; i < r; i++) {
+      if (buf[i] != (uint8_t)((recvd + i) & 0xFF))
+        ok = 0;
+    }
+    recvd += (size_t)r;
+  }
+  if (r != 0 || recvd != REF_UPD_BYTES) {
+    printf("  [ERR] fs_ref_survives_update: recvd=%d (exp %d)\n", (int)recvd,
+           REF_UPD_BYTES);
+    ok = 0;
+  }
+
+cleanup:
+  if (fd_keep >= 0)
+    close(fd_keep);
+  if (fd_update >= 0)
+    close(fd_update);
+  for (int i = 0; i < 40; i++) {
+    nm[4] = (char)('0' + i / 10);
+    nm[5] = (char)('0' + i % 10);
+    unlink(nm);
+  }
+  rmdir(churn_dir);
+  unlink(kept);
+
+  printf("[%s] fs_ref_survives_update\n", ok ? "PASS" : "FAIL");
+  return ok;
+}
+
+/* ---------- Test K: Directory guards & invalid ops ---------- */
+static int test_fs_boundaries_and_guards(void) {
+  int ok = 1;
+  uint8_t buf[8];
+
+  mkdir("/gdir");
+  int fd = open("/gdir/child", O_CREATE | O_WRONLY | O_TRUNC);
+  if (fd >= 0)
+    close(fd);
+
+  // rmdir on non-empty dir must fail
+  if (rmdir("/gdir") >= 0) {
+    printf("  [ERR] fs_guards: rmdir on non-empty dir succeeded\n");
+    ok = 0;
+  }
+
+  // unlink on a directory must fail
+  if (unlink("/gdir") >= 0) {
+    printf("  [ERR] fs_guards: unlink on directory succeeded\n");
+    ok = 0;
+  }
+
+  // read/write on an opened directory must fail (or open O_WRONLY must fail)
+  int dfd = open("/gdir", O_RDONLY);
+  if (dfd >= 0) {
+    if (read(dfd, buf, sizeof(buf)) >= 0) {
+      printf("  [ERR] fs_guards: read on directory succeeded\n");
+      ok = 0;
+    }
+    close(dfd);
+  }
+
+  unlink("/gdir/child");
+  if (rmdir("/gdir") < 0) {
+    printf("  [ERR] fs_guards: rmdir on empty dir failed\n");
+    ok = 0;
+  }
+
+  printf("[%s] fs_boundaries_and_guards\n", ok ? "PASS" : "FAIL");
+  return ok;
 }
 
 /* ---------- Test D: unlink + create (inode number reuse) ---------- */
@@ -814,150 +1136,427 @@ static int test_fs_multi_open_offsets(void) {
   return ok;
 }
 
-/* ---------- Test H: Cache/fd saturation with every entry referenced ----------
- */
-#define SAT_TRY 40
-static int test_fs_cache_saturation(void) {
-  int fds[SAT_TRY];
-  int opened = 0;
+/* ---------- Brutal 1: Exact 12-block limit (12,288B) + overflow + partial
+ * overwrite ---------- */
+static int test_brutal_max_file_and_partial(void) {
+  const char *path = "/max12k.bin";
+  uint8_t chunk[777];
+  uint8_t rbuf[512];
   int ok = 1;
-  char nm[10] = "/s/00";
 
-  mkdir("/s");
-  for (int i = 0; i < SAT_TRY; i++) {
-    nm[3] = (char)('0' + i / 10);
-    nm[4] = (char)('0' + i % 10);
-    unlink(nm);
-    int fd = open(nm, O_CREATE | O_WRONLY | O_TRUNC);
-    if (fd < 0) {
-      printf("  [ERR] fs_cache_saturation: seed open %s failed (%d)\n", nm, fd);
+  unlink(path);
+  int fd = open(path, O_CREATE | O_WRONLY | O_TRUNC);
+  if (fd < 0) {
+    printf("[FAIL] brutal_max_file: open failed (%d)\n", fd);
+    return 0;
+  }
+
+  // Write exact max size: 12 * 1024 = 12288 bytes in unaligned 777-byte chunks
+  size_t total = 0;
+  while (total < 12288) {
+    size_t n = 12288 - total;
+    if (n > sizeof(chunk))
+      n = sizeof(chunk);
+    for (size_t i = 0; i < n; i++)
+      chunk[i] = (uint8_t)(((total + i) * 7 + 3) & 0xFF);
+
+    int w = write(fd, chunk, n);
+    if (w != (int)n) {
+      printf("  [ERR] brutal_max_file: write at %d returned %d (exp %d)\n",
+             (int)total, w, (int)n);
       ok = 0;
       break;
     }
-    uint8_t v = (uint8_t)(0x40 + i);
-    if (write(fd, &v, 1) != 1) {
-      printf("  [ERR] fs_cache_saturation: seed write %s failed\n", nm);
+    total += (size_t)w;
+  }
+
+  // Attempting 1 byte past 12 blocks MUST fail without corrupting the file
+  uint8_t extra = 0xAA;
+  int w_over = write(fd, &extra, 1);
+  if (w_over >= 0) {
+    printf("  [ERR] brutal_max_file: write past 12 blocks succeeded (%d)\n",
+           w_over);
+    ok = 0;
+  }
+  close(fd);
+
+  // Partial overwrite at offset 0 (no O_TRUNC) must preserve bytes 10..12287
+  fd = open(path, O_WRONLY);
+  if (fd < 0 || write(fd, (const uint8_t *)"OVERWRITE!", 10) != 10) {
+    printf("  [ERR] brutal_max_file: partial overwrite failed\n");
+    ok = 0;
+  }
+  if (fd >= 0)
+    close(fd);
+
+  // Verify all 12288 bytes
+  fd = open(path, O_RDONLY);
+  if (fd < 0) {
+    ok = 0;
+  } else {
+    size_t recvd = 0;
+    int r;
+    while ((r = read(fd, rbuf, sizeof(rbuf))) > 0) {
+      for (int i = 0; i < r; i++) {
+        size_t pos = recvd + (size_t)i;
+        uint8_t exp = (pos < 10) ? (uint8_t)("OVERWRITE!"[pos])
+                                 : (uint8_t)((pos * 7 + 3) & 0xFF);
+        if (rbuf[i] != exp) {
+          printf("  [ERR] brutal_max_file: mismatch at byte %d (got 0x%x exp "
+                 "0x%x)\n",
+                 (int)pos, rbuf[i], exp);
+          ok = 0;
+          break;
+        }
+      }
+      if (!ok)
+        break;
+      recvd += (size_t)r;
+    }
+    if (recvd != 12288) {
+      printf("  [ERR] brutal_max_file: total read %d (exp 12288)\n",
+             (int)recvd);
       ok = 0;
     }
     close(fd);
   }
 
-  for (int i = 0; i < SAT_TRY; i++) {
-    nm[3] = (char)('0' + i / 10);
-    nm[4] = (char)('0' + i % 10);
-    int fd = open(nm, O_RDONLY);
-    if (fd < 0)
+  unlink(path);
+  printf("[%s] brutal_max_file_and_partial\n", ok ? "PASS" : "FAIL");
+  return ok;
+}
+
+/* ---------- Brutal 2: Directory block overflow (>1024B) + fragmentation
+ * ---------- */
+static int test_brutal_dir_overflow(void) {
+  int ok = 1;
+  char nm[16];
+
+  mkdir("/b");
+  // 100 entries x 16 bytes = 1600 bytes -> forces directory into block #2
+  for (int i = 0; i < 100; i++) {
+    nm[0] = '/';
+    nm[1] = 'b';
+    nm[2] = '/';
+    nm[3] = 'f';
+    nm[4] = '_';
+    nm[5] = (char)('0' + (i / 100));
+    nm[6] = (char)('0' + ((i / 10) % 10));
+    nm[7] = (char)('0' + (i % 10));
+    nm[8] = '\0';
+    unlink(nm);
+    int fd = open(nm, O_CREATE | O_WRONLY | O_TRUNC);
+    if (fd < 0) {
+      printf("  [ERR] brutal_dir: create %s failed (%d)\n", nm, fd);
+      ok = 0;
       break;
-    fds[opened++] = fd;
+    }
+    uint8_t v = (uint8_t)i;
+    if (write(fd, &v, 1) != 1)
+      ok = 0;
+    close(fd);
   }
 
-  if (opened == 0 || opened == SAT_TRY) {
-    printf("  [ERR] fs_cache_saturation: unexpected opened count %d\n", opened);
+  // Unlink every even file to fragment rec_len across both directory blocks
+  for (int i = 0; i < 100; i += 2) {
+    nm[5] = (char)('0' + (i / 100));
+    nm[6] = (char)('0' + ((i / 10) % 10));
+    nm[7] = (char)('0' + (i % 10));
+    if (unlink(nm) < 0) {
+      printf("  [ERR] brutal_dir: unlink %s failed\n", nm);
+      ok = 0;
+    }
+  }
+
+  // Re-create 25 of them into the fragmented slots
+  for (int i = 0; i < 50; i += 2) {
+    nm[5] = (char)('0' + (i / 100));
+    nm[6] = (char)('0' + ((i / 10) % 10));
+    nm[7] = (char)('0' + (i % 10));
+    int fd = open(nm, O_CREATE | O_WRONLY | O_TRUNC);
+    if (fd < 0) {
+      printf("  [ERR] brutal_dir: recreate %s failed (%d)\n", nm, fd);
+      ok = 0;
+    } else {
+      uint8_t v = (uint8_t)(i ^ 0x55);
+      if (write(fd, &v, 1) != 1)
+        ok = 0;
+      close(fd);
+    }
+  }
+
+  // Verify odd files are untouched and recreated even files have new data
+  for (int i = 0; i < 100; i++) {
+    nm[5] = (char)('0' + (i / 100));
+    nm[6] = (char)('0' + ((i / 10) % 10));
+    nm[7] = (char)('0' + (i % 10));
+    if (i >= 50 && (i % 2 == 0))
+      continue;
+    int fd = open(nm, O_RDONLY);
+    uint8_t v = 0;
+    uint8_t exp = (i % 2 == 0) ? (uint8_t)(i ^ 0x55) : (uint8_t)i;
+    if (fd < 0 || read(fd, &v, 1) != 1 || v != exp) {
+      printf("  [ERR] brutal_dir: verify %s failed (fd=%d v=0x%x exp=0x%x)\n",
+             nm, fd, v, exp);
+      ok = 0;
+    }
+    if (fd >= 0)
+      close(fd);
+  }
+
+  for (int i = 0; i < 100; i++) {
+    nm[5] = (char)('0' + (i / 100));
+    nm[6] = (char)('0' + ((i / 10) % 10));
+    nm[7] = (char)('0' + (i % 10));
+    unlink(nm);
+  }
+  if (rmdir("/b") < 0) {
+    printf("  [ERR] brutal_dir: rmdir /b failed after cleanup\n");
     ok = 0;
   }
 
-  for (int i = 0; i < opened; i++) {
-    uint8_t v = 0;
-    int r = read(fds[i], &v, 1);
-    if (r != 1 || v != (uint8_t)(0x40 + i)) {
-      printf(
-          "  [ERR] fs_cache_saturation: fd[%d] read=%d val=0x%x (exp 0x%x)\n",
-          i, r, v, 0x40 + i);
-      ok = 0;
+  printf("[%s] brutal_dir_overflow\n", ok ? "PASS" : "FAIL");
+  return ok;
+}
+
+/* ---------- Brutal 3: 4 concurrent tasks hammering same dir + ATA ----------
+ */
+typedef struct {
+  int id;
+  volatile int *done;
+  volatile int *ok;
+} hammer_ctx_t;
+
+static void fs_hammer_worker(void *arg) {
+  hammer_ctx_t *ctx = (hammer_ctx_t *)arg;
+  char path[16] = "/hm/t0_0";
+  uint8_t wbuf[2000];
+  uint8_t rbuf[512];
+
+  path[5] = (char)('0' + ctx->id);
+
+  for (int round = 0; round < 6; round++) {
+    path[7] = (char)('0' + round);
+    unlink(path);
+
+    int fd = open(path, O_CREATE | O_WRONLY | O_TRUNC);
+    if (fd < 0) {
+      printf("  [ERR] hammer t%d r%d: open create failed (%d)\n", ctx->id,
+             round, fd);
+      *(ctx->ok) = 0;
+      continue;
     }
-    close(fds[i]);
+    for (size_t i = 0; i < sizeof(wbuf); i++)
+      wbuf[i] = (uint8_t)((ctx->id * 53 + round * 17 + i) & 0xFF);
+
+    if (fs_write_all(fd, wbuf, sizeof(wbuf)) < 0) {
+      printf("  [ERR] hammer t%d r%d: write failed\n", ctx->id, round);
+      *(ctx->ok) = 0;
+    }
+    close(fd);
+
+    fd = open(path, O_RDONLY);
+    if (fd < 0) {
+      printf("  [ERR] hammer t%d r%d: reopen failed (%d)\n", ctx->id, round,
+             fd);
+      *(ctx->ok) = 0;
+    } else {
+      size_t recvd = 0;
+      int r;
+      while ((r = read(fd, rbuf, sizeof(rbuf))) > 0) {
+        for (int i = 0; i < r; i++) {
+          uint8_t exp =
+              (uint8_t)((ctx->id * 53 + round * 17 + recvd + i) & 0xFF);
+          if (rbuf[i] != exp) {
+            printf("  [ERR] hammer t%d r%d: corruption at %d\n", ctx->id, round,
+                   (int)(recvd + i));
+            *(ctx->ok) = 0;
+            break;
+          }
+        }
+        recvd += (size_t)r;
+      }
+      if (recvd != sizeof(wbuf)) {
+        printf("  [ERR] hammer t%d r%d: size %d != %d\n", ctx->id, round,
+               (int)recvd, (int)sizeof(wbuf));
+        *(ctx->ok) = 0;
+      }
+      close(fd);
+    }
+
+    if (unlink(path) < 0) {
+      printf("  [ERR] hammer t%d r%d: unlink failed\n", ctx->id, round);
+      *(ctx->ok) = 0;
+    }
   }
 
-  for (int i = 0; i < SAT_TRY; i++) {
+  (*(ctx->done))++;
+}
+
+static int test_brutal_concurrent_hammer(void) {
+  mkdir("/hm");
+  volatile int done = 0;
+  volatile int ok = 1;
+  hammer_ctx_t workers[4];
+
+  for (int i = 0; i < 4; i++) {
+    workers[i].id = i;
+    workers[i].done = &done;
+    workers[i].ok = &ok;
+    if (new_task(kernel_proc, fs_hammer_worker, &workers[i]) < 0) {
+      printf("[FAIL] brutal_concurrent_hammer: new_task failed\n");
+      return 0;
+    }
+  }
+
+  while (done < 4)
+    schedule();
+
+  rmdir("/hm");
+  printf("[%s] brutal_concurrent_hammer (4 tasks x 6 rounds)\n",
+         ok ? "PASS" : "FAIL");
+  return ok;
+}
+
+/* ---------- Brutal 4: Root & missing-parent protection ---------- */
+static int test_brutal_root_and_bad_paths(void) {
+  int ok = 1;
+
+  if (unlink("/") >= 0) {
+    printf("  [ERR] brutal_paths: unlink('/') succeeded!\n");
+    ok = 0;
+  }
+  if (rmdir("/") >= 0) {
+    printf("  [ERR] brutal_paths: rmdir('/') succeeded!\n");
+    ok = 0;
+  }
+  int fd = open("/no_such_dir/file.txt", O_CREATE | O_WRONLY);
+  if (fd >= 0) {
+    printf("  [ERR] brutal_paths: O_CREATE inside missing dir succeeded!\n");
+    close(fd);
+    ok = 0;
+  }
+
+  printf("[%s] brutal_root_and_bad_paths\n", ok ? "PASS" : "FAIL");
+  return ok;
+}
+
+static int test_fs_icache_leaks(void) {
+  int ok = 1;
+  char nm[8] = "/c/00";
+  static dir_info_t ents[64];
+  uint8_t buf[32];
+
+  // 1) Create 40 files, list & stat 3 times (nothing left open)
+  mkdir("/c");
+  for (int i = 0; i < 40; i++) {
+    nm[3] = (char)('0' + i / 10);
+    nm[4] = (char)('0' + i % 10);
+    unlink(nm);
+    if (create(nm) < 0) {
+      printf("  [ERR] ic_leaks: create %s failed\n", nm);
+      ok = 0;
+    }
+  }
+
+  for (int r = 0; r < 3; r++) {
+    list("/c", ents, 64);
+    for (int i = 0; i < 40; i++) {
+      nm[3] = (char)('0' + i / 10);
+      nm[4] = (char)('0' + i % 10);
+      state(nm);
+    }
+  }
+
+  // If refs leaked in create/list/state, opening all 40 one-at-a-time will fail
+  for (int i = 0; i < 40; i++) {
+    nm[3] = (char)('0' + i / 10);
+    nm[4] = (char)('0' + i % 10);
+    int fd = open(nm, O_RDONLY);
+    if (fd < 0) {
+      printf("  [ERR] ic_leaks: open %s failed (%d) - cache pinned?\n", nm, fd);
+      ok = 0;
+    } else {
+      close(fd);
+    }
+  }
+
+  // 2) 3 opens of /rf, write+close on `a`, churn 40 files, read `b` and `c2`
+  unlink("/rf");
+  int a = open("/rf", O_CREATE | O_RDWR);
+  if (a < 0 || write(a, (const uint8_t *)"KEEP-ME", 7) != 7) {
+    printf("  [ERR] ic_leaks: /rf seed failed (%d)\n", a);
+    if (a >= 0)
+      close(a);
+    ok = 0;
+  } else {
+    int b = open("/rf", O_RDONLY);
+    int c2 = open("/rf", O_RDONLY);
+    if (write(a, (const uint8_t *)"!", 1) != 1)
+      ok = 0;
+    close(a);
+
+    for (int i = 0; i < 40; i++) {
+      nm[3] = (char)('0' + i / 10);
+      nm[4] = (char)('0' + i % 10);
+      unlink(nm);
+      create(nm);
+      int h = open(nm, O_WRONLY);
+      if (h >= 0) {
+        write(h, (const uint8_t *)"z", 1);
+        close(h);
+      } else {
+        printf("  [ERR] ic_leaks: churn open %s failed (%d)\n", nm, h);
+        ok = 0;
+      }
+    }
+
+    int n1 = (b >= 0) ? read(b, buf, 20) : -1;
+    if (n1 != 8 || memcmp(buf, "KEEP-ME!", 8) != 0) {
+      printf("  [ERR] ic_leaks: fd b read %d bytes (expected 8 'KEEP-ME!')\n",
+             n1);
+      ok = 0;
+    }
+    int n2 = (c2 >= 0) ? read(c2, buf, 20) : -1;
+    if (n2 != 8 || memcmp(buf, "KEEP-ME!", 8) != 0) {
+      printf("  [ERR] ic_leaks: fd c2 read %d bytes (expected 8 'KEEP-ME!')\n",
+             n2);
+      ok = 0;
+    }
+    if (b >= 0)
+      close(b);
+    if (c2 >= 0)
+      close(c2);
+  }
+  unlink("/rf");
+
+  // 3) Unlink while open + write
+  unlink("/uw");
+  int u = open("/uw", O_CREATE | O_RDWR);
+  if (u < 0 || write(u, (const uint8_t *)"HELLO", 5) != 5) {
+    printf("  [ERR] ic_leaks: /uw seed failed (%d)\n", u);
+    if (u >= 0)
+      close(u);
+    ok = 0;
+  } else {
+    if (unlink("/uw") < 0)
+      ok = 0;
+    int w = write(u, (const uint8_t *)"P!", 2);
+    if (w != 2) {
+      printf("  [ERR] ic_leaks: write to unlinked fd returned %d (exp 2)\n", w);
+      ok = 0;
+    }
+    close(u);
+  }
+
+  for (int i = 0; i < 40; i++) {
     nm[3] = (char)('0' + i / 10);
     nm[4] = (char)('0' + i % 10);
     unlink(nm);
   }
-  rmdir("/s");
+  rmdir("/c");
 
-  printf("[%s] fs_cache_saturation (held %d open)\n", ok ? "PASS" : "FAIL",
-         opened);
-  return ok;
-}
-
-/* ---------- Test I: Unlink while open ---------- */
-static int test_fs_unlink_while_open(void) {
-  const char *path = "/ic_unlink.txt";
-  const char *reclaim = "/ic_reclaim.txt";
-  uint8_t buf[16];
-  int ok = 1;
-
-  unlink(path);
-  unlink(reclaim);
-
-  int fd = open(path, O_CREATE | O_WRONLY | O_TRUNC);
-  if (fd < 0 || write(fd, (const uint8_t *)"HELLO", 5) != 5) {
-    if (fd >= 0)
-      close(fd);
-    unlink(path);
-    printf("[FAIL] fs_unlink_while_open: seed failed (%d)\n", fd);
-    return 0;
-  }
-  close(fd);
-
-  fd = open(path, O_RDWR);
-  if (fd < 0) {
-    unlink(path);
-    printf("[FAIL] fs_unlink_while_open: open O_RDWR failed (%d)\n", fd);
-    return 0;
-  }
-
-  int u = unlink(path);
-  if (u < 0) {
-    printf("  [ERR] fs_unlink_while_open: unlink while open failed (%d)\n", u);
-    ok = 0;
-  }
-
-  int gone = open(path, O_RDONLY);
-  if (gone >= 0) {
-    printf("  [ERR] fs_unlink_while_open: path still openable after unlink "
-           "(fd=%d)\n",
-           gone);
-    close(gone);
-    ok = 0;
-  }
-
-  int r = read(fd, buf, 3);
-  if (r != 3 || buf[0] != 'H' || buf[1] != 'E' || buf[2] != 'L') {
-    printf(
-        "  [ERR] fs_unlink_while_open: read on open unlinked fd returned %d\n",
-        r);
-    ok = 0;
-  }
-
-  int w = write(fd, (const uint8_t *)"P!", 2);
-  if (w != 2) {
-    printf(
-        "  [ERR] fs_unlink_while_open: write on open unlinked fd returned %d\n",
-        w);
-    ok = 0;
-  }
-
-  close(fd);
-
-  int fd_new = open(reclaim, O_CREATE | O_RDWR | O_TRUNC);
-  if (fd_new < 0) {
-    printf("  [ERR] fs_unlink_while_open: open reclaim file failed (%d)\n",
-           fd_new);
-    ok = 0;
-  } else {
-    int rr = read(fd_new, buf, sizeof(buf));
-    if (rr != 0) {
-      printf(
-          "  [ERR] fs_unlink_while_open: new file not empty (read %d bytes)\n",
-          rr);
-      ok = 0;
-    }
-    close(fd_new);
-    unlink(reclaim);
-  }
-
-  printf("[%s] fs_unlink_while_open\n", ok ? "PASS" : "FAIL");
+  printf("[%s] fs_icache_leaks\n", ok ? "PASS" : "FAIL");
   return ok;
 }
 
@@ -972,7 +1571,14 @@ void test_fs(void) {
   passed += test_fs_multi_open_offsets();
   passed += test_fs_cache_saturation();
   passed += test_fs_unlink_while_open();
-  printf("Summary: %d/9 fs test suites passed.\n", passed);
+  passed += test_fs_ref_survives_update();
+  passed += test_fs_boundaries_and_guards();
+  passed += test_brutal_max_file_and_partial();
+  passed += test_brutal_dir_overflow();
+  passed += test_brutal_concurrent_hammer();
+  passed += test_brutal_root_and_bad_paths();
+  passed += test_fs_icache_leaks();
+  printf("Summary: %d/16 fs test suites passed.\n", passed);
 }
 
 void test(char *args[], int argc) {

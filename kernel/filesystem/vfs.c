@@ -1,8 +1,11 @@
 #include <fs/ext2.h>
 #include <fs/vfs.h>
+#include <kernel/asmutils.h>
 #include <kernel/mmu.h>
+#include <kernel/panic.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <task/scheduler.h>
 #include <task/task.h>
 
 // === a struct of functions for future compatibility with other filesystems ===
@@ -39,33 +42,85 @@ vfs_driver_t ext2 = {.create = create_ext2,
 
 vfs_driver_t *active_fs = &ext2;
 
+static task_t *fs_owner = NULL;
+static int depth = 0;
+static wait_queue_t fs_wait = {0};
+
+static void fs_lock(void) {
+  uint32_t flags = irq_save();
+  while (fs_owner != NULL && fs_owner != current_task)
+    wait(&fs_wait);
+  fs_owner = current_task;
+  depth++;
+  irq_restore(flags);
+}
+
+static void fs_unlock(void) {
+  uint32_t flags = irq_save();
+
+  if (fs_owner != current_task || depth <= 0) {
+    irq_restore(flags);
+    kerror("filesystem mutex ownership violation");
+  }
+
+  if (--depth == 0) {
+    fs_owner = NULL;
+    wake_all(&fs_wait);
+  }
+
+  irq_restore(flags);
+}
+
 static int fs_read(vfs_file_t *fd, uint8_t *buffer, size_t size) {
-  if (!active_fs || !active_fs->read)
+  fs_lock();
+  if (!active_fs || !active_fs->read) {
+    fs_unlock();
     return -ERROR_FILESYSTEM;
-  return active_fs->read((int)(intptr_t)fd->priv, buffer, size);
+  }
+
+  int r = active_fs->read((int)(intptr_t)fd->priv, buffer, size);
+  fs_unlock();
+  return r;
 }
 
 static int fs_write(vfs_file_t *fd, const uint8_t *buffer, size_t size) {
-  if (!active_fs || !active_fs->write)
+
+  fs_lock();
+  if (!active_fs || !active_fs->write) {
+    fs_unlock();
     return -ERROR_FILESYSTEM;
-  return active_fs->write((int)(intptr_t)fd->priv, buffer, size);
+  }
+
+  int r = active_fs->write((int)(intptr_t)fd->priv, buffer, size);
+  fs_unlock();
+  return r;
 }
 
 static int fs_close(vfs_file_t *fd) {
-  if (!active_fs || !active_fs->close)
+
+  fs_lock();
+  if (!active_fs || !active_fs->close) {
+    fs_unlock();
     return -ERROR_FILESYSTEM;
-  return active_fs->close((int)(intptr_t)fd->priv);
+  }
+
+  int r = active_fs->close((int)(intptr_t)fd->priv);
+  fs_unlock();
+  return r;
 }
 
 static const file_ops_t fs_file_ops = {fs_read, fs_write, fs_close};
 
 int fd_install(vfs_file_t *file) {
+  int flags = irq_save();
   for (int i = 3; i < MAX_FILES; i++) {
     if (!current_proc->fds[i]) {
       current_proc->fds[i] = file;
+      irq_restore(flags);
       return i;
     }
   }
+  irq_restore(flags);
   return -ERROR_FILESYSTEM;
 }
 
@@ -75,11 +130,52 @@ vfs_file_t *fd_get(int fd) {
   return current_proc->fds[fd];
 }
 
-int state(const char *path) {
-  if (!active_fs || !active_fs->stat)
-    return -ERROR_FILESYSTEM;
+vfs_file_t *file_get(int fd) {
+  int flags = irq_save();
+  vfs_file_t *file = fd_get(fd);
+  if (!file) {
+    irq_restore(flags);
+    return NULL;
+  }
+  file->refcount++;
+  irq_restore(flags);
+  return file;
+}
 
-  return active_fs->stat(path);
+void file_put(vfs_file_t *file) {
+  if (!file)
+    return;
+
+  int flags = irq_save();
+
+  if (file->refcount <= 0) {
+    irq_restore(flags);
+    kerror("filesystem reference count curruption");
+  }
+
+  bool destroy = --file->refcount == 0;
+
+  irq_restore(flags);
+
+  if (destroy) {
+    if (file->ops && file->ops->close)
+      file->ops->close(file);
+
+    kfree(file);
+  }
+}
+
+int state(const char *path) {
+
+  fs_lock();
+  if (!active_fs || !active_fs->stat) {
+    fs_unlock();
+    return -ERROR_FILESYSTEM;
+  }
+
+  int r = active_fs->stat(path);
+  fs_unlock();
+  return r;
 }
 
 int init_fs() {
@@ -90,44 +186,86 @@ int init_fs() {
 }
 
 int create(const char *path) {
-  if (!active_fs || !active_fs->create)
-    return -ERROR_FILESYSTEM;
 
-  return active_fs->create(path);
+  fs_lock();
+  if (!active_fs || !active_fs->create) {
+    fs_unlock();
+    return -ERROR_FILESYSTEM;
+  }
+
+  int r = active_fs->create(path);
+  fs_unlock();
+  return r;
 }
 
 int mkdir(const char *path) {
-  if (!active_fs || !active_fs->mkdir)
-    return -ERROR_FILESYSTEM;
 
-  return active_fs->mkdir(path);
+  fs_lock();
+  if (!active_fs || !active_fs->mkdir) {
+    fs_unlock();
+    return -ERROR_FILESYSTEM;
+  }
+
+  int r = active_fs->mkdir(path);
+  fs_unlock();
+  return r;
 }
 
 int truncate(const char *path, size_t length) {
-  if (!active_fs || !active_fs->truncate)
-    return -ERROR_FILESYSTEM;
 
-  return active_fs->truncate(path, length);
+  fs_lock();
+  if (!active_fs || !active_fs->truncate) {
+    fs_unlock();
+    return -ERROR_FILESYSTEM;
+  }
+
+  int r = active_fs->truncate(path, length);
+  fs_unlock();
+  return r;
 }
 
 int ftruncate(int fd, size_t length) {
-  if (!active_fs || !active_fs->ftruncate)
-    return -ERROR_FILESYSTEM;
+  vfs_file_t *file = file_get(fd);
 
-  return active_fs->ftruncate(fd, length);
+  if (!file)
+    return -ERROR_BAD_FD;
+
+  if (file->ops != &fs_file_ops) {
+    file_put(file);
+    return -ERROR_BAD_FD;
+  }
+
+  fs_lock();
+
+  int r = -ERROR_FILESYSTEM;
+
+  if (active_fs && active_fs->ftruncate)
+    r = active_fs->ftruncate((int)(intptr_t)file->priv, length);
+
+  fs_unlock();
+
+  file_put(file);
+  return r;
 }
 
 int open(const char *path, uint32_t flags) {
-  if (!active_fs || !active_fs->open)
+
+  fs_lock();
+  if (!active_fs || !active_fs->open) {
+    fs_unlock();
     return -ERROR_FILESYSTEM;
+  }
 
   int fd = active_fs->open(path, flags);
+  fs_unlock();
   if (fd < 0)
     return fd;
   struct vfs_file *file = (vfs_file_t *)kmalloc(sizeof(vfs_file_t));
   if (!file) {
 
+    fs_lock();
     active_fs->close(fd); // Close the underlying filesystem fd to avoid leaks
+    fs_unlock();
     return -ERROR_OUT_OF_MEMORY;
   }
   file->ops = (file_ops_t *)&fs_file_ops;
@@ -138,57 +276,100 @@ int open(const char *path, uint32_t flags) {
   int proc_fd = fd_install(file);
   if (proc_fd < 0) {
     kfree(file);
+    fs_lock();
     active_fs->close(fd); // Close the underlying filesystem fd to avoid leaks
+    fs_unlock();
     return proc_fd;
   }
   return proc_fd;
 }
 
 int read(int fd, uint8_t *buffer, size_t size) {
-  vfs_file_t *file = fd_get(fd);
-  if (!file || !file->ops || !file->ops->read)
+  vfs_file_t *file = file_get(fd);
+
+  if (!file)
     return -ERROR_BAD_FD;
-  return file->ops->read(file, buffer, size);
+
+  if (!file->ops || !file->ops->read) {
+    file_put(file);
+    return -ERROR_BAD_FD;
+  }
+
+  int ret = file->ops->read(file, buffer, size);
+
+  file_put(file);
+  return ret;
 }
 
 int write(int fd, const uint8_t *data, size_t size) {
-  vfs_file_t *file = fd_get(fd);
-  if (!file || !file->ops || !file->ops->write)
+  vfs_file_t *file = file_get(fd);
+
+  if (!file)
     return -ERROR_BAD_FD;
-  return file->ops->write(file, data, size);
+
+  if (!file->ops || !file->ops->write) {
+    file_put(file);
+    return -ERROR_BAD_FD;
+  }
+
+  int ret = file->ops->write(file, data, size);
+
+  file_put(file);
+  return ret;
 }
 
 int list(const char *path, dir_info_t *out_entries, int max_entries) {
-  if (!active_fs || !active_fs->list)
-    return -ERROR_FILESYSTEM;
 
-  return active_fs->list(path, out_entries, max_entries);
+  fs_lock();
+  if (!active_fs || !active_fs->list) {
+    fs_unlock();
+    return -ERROR_FILESYSTEM;
+  }
+  int r = active_fs->list(path, out_entries, max_entries);
+  fs_unlock();
+  return r;
 }
 
 int unlink(const char *path) {
-  if (!active_fs || !active_fs->unlink)
-    return -ERROR_FILESYSTEM;
 
-  return active_fs->unlink(path);
+  fs_lock();
+  if (!active_fs || !active_fs->unlink) {
+    fs_unlock();
+    return -ERROR_FILESYSTEM;
+  }
+
+  int r = active_fs->unlink(path);
+  fs_unlock();
+  return r;
 }
 
 int rmdir(const char *path) {
-  if (!active_fs || !active_fs->rmdir)
-    return -ERROR_FILESYSTEM;
 
-  return active_fs->rmdir(path);
+  fs_lock();
+  if (!active_fs || !active_fs->rmdir) {
+    fs_unlock();
+    return -ERROR_FILESYSTEM;
+  }
+
+  int r = active_fs->rmdir(path);
+  fs_unlock();
+  return r;
 }
 
-int close(int fd) { // drop the slot, then the reference
-  vfs_file_t *f = fd_get(fd);
-  if (!f)
+int close(int fd) {
+  int flags = irq_save();
+
+  vfs_file_t *file = fd_get(fd);
+
+  if (!file) {
+    irq_restore(flags);
     return -ERROR_BAD_FD;
+  }
+
   current_proc->fds[fd] = NULL;
-  if (f->is_static)
-    return 0;
-  if (--f->refcount > 0)
-    return 0;
-  int r = f->ops->close(f);
-  kfree(f);
-  return r;
+
+  irq_restore(flags);
+
+  file_put(file);
+  return 0;
 }
