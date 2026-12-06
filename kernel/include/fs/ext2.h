@@ -152,9 +152,17 @@ typedef struct __attribute__((packed)) {
   char name[];
 } ext2_dir_entry;
 
-struct file {
-  ext2_inodes inode;
+typedef struct {
   uint32_t inode_num;
+  ext2_inodes inode;
+  uint32_t usage;
+  uint32_t ref;
+  bool unlinked;
+  bool valid;
+} ext2_icache_t;
+
+struct file {
+  ext2_icache_t *ic;
   uint32_t offset;
   uint32_t flags;
   bool used;

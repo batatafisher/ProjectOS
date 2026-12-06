@@ -355,10 +355,634 @@ void test_tasks() {
   printf("Summary: %d/4 pipe test suites passed.\n", passed);
 }
 
+/* ---------- Filesystem Tests ---------- */
+#define FS_TEST_FILE "/fs_test.bin"
+#define FS_TEST_BYTES 2500
+
+static int fs_write_all(int fd, const uint8_t *buf, size_t len) {
+  size_t off = 0;
+  while (off < len) {
+    int w = write(fd, buf + off, len - off);
+    if (w <= 0)
+      return -1;
+    off += (size_t)w;
+  }
+  return 0;
+}
+
+static int test_fs_flags_and_truncate(void) {
+  const char *path = "/fs_flags.txt";
+  uint8_t buf[32];
+  int ok = 1;
+
+  unlink(path);
+
+  int fd = open(path, O_CREATE | O_RDWR);
+  if (fd < 0) {
+    printf("[FAIL] fs_flags: O_CREATE open failed (%d)\n", fd);
+    return 0;
+  }
+  if (write(fd, (const uint8_t *)"hello world", 11) != 11)
+    ok = 0;
+  close(fd);
+
+  // O_RDONLY must reject write()
+  fd = open(path, O_RDONLY);
+  if (fd < 0) {
+    ok = 0;
+  } else {
+    if (write(fd, (const uint8_t *)"x", 1) >= 0)
+      ok = 0;
+    int r = read(fd, buf, sizeof(buf) - 1);
+    if (r != 11) {
+      ok = 0;
+    } else {
+      buf[r] = '\0';
+      if (strcmp((char *)buf, "hello world") != 0)
+        ok = 0;
+    }
+    close(fd);
+  }
+
+  // O_WRONLY without O_TRUNC must overwrite in place, keeping length 11
+  fd = open(path, O_WRONLY);
+  if (fd < 0 || write(fd, (const uint8_t *)"HI", 2) != 2)
+    ok = 0;
+  if (fd >= 0)
+    close(fd);
+
+  fd = open(path, O_RDONLY);
+  if (fd < 0) {
+    ok = 0;
+  } else {
+    int r = read(fd, buf, sizeof(buf) - 1);
+    if (r != 11) {
+      ok = 0;
+    } else {
+      buf[r] = '\0';
+      if (strcmp((char *)buf, "HIllo world") != 0)
+        ok = 0;
+    }
+    close(fd);
+  }
+
+  // O_WRONLY | O_TRUNC must shrink to 2 bytes
+  fd = open(path, O_WRONLY | O_TRUNC);
+  if (fd < 0 || write(fd, (const uint8_t *)"ok", 2) != 2)
+    ok = 0;
+  if (fd >= 0)
+    close(fd);
+
+  fd = open(path, O_RDONLY);
+  if (fd < 0) {
+    ok = 0;
+  } else {
+    int r = read(fd, buf, sizeof(buf) - 1);
+    if (r != 2 || buf[0] != 'o' || buf[1] != 'k')
+      ok = 0;
+    close(fd);
+  }
+
+  unlink(path);
+  printf("[%s] fs_flags_and_truncate\n", ok ? "PASS" : "FAIL");
+  return ok;
+}
+
+typedef struct {
+  const char *path;
+  size_t chunk_size;
+  volatile int *done;
+  volatile int *ok;
+} fs_reader_ctx_t;
+
+static void fs_concurrent_reader(void *arg) {
+  fs_reader_ctx_t *ctx = (fs_reader_ctx_t *)arg;
+  uint8_t buf[200];
+  int fd = open(ctx->path, O_RDONLY);
+  if (fd < 0) {
+    *(ctx->ok) = 0;
+    (*(ctx->done))++;
+    return;
+  }
+
+  size_t recvd = 0;
+  int r;
+  while ((r = read(fd, buf, ctx->chunk_size)) > 0) {
+    for (int i = 0; i < r; i++) {
+      if (buf[i] != (uint8_t)((recvd + i) & 0xFF))
+        *(ctx->ok) = 0;
+    }
+    recvd += (size_t)r;
+  }
+
+  if (r != 0 || recvd != FS_TEST_BYTES)
+    *(ctx->ok) = 0;
+
+  close(fd);
+  (*(ctx->done))++;
+}
+
+static int test_fs_concurrent_read(void) {
+  unlink(FS_TEST_FILE);
+
+  int fd = open(FS_TEST_FILE, O_CREATE | O_WRONLY | O_TRUNC);
+  if (fd < 0) {
+    printf("[FAIL] fs_concurrent_read: open failed (%d)\n", fd);
+    return 0;
+  }
+
+  uint8_t init_buf[250];
+  size_t written = 0;
+  while (written < FS_TEST_BYTES) {
+    for (size_t i = 0; i < sizeof(init_buf); i++)
+      init_buf[i] = (uint8_t)((written + i) & 0xFF);
+    if (fs_write_all(fd, init_buf, sizeof(init_buf)) < 0) {
+      close(fd);
+      unlink(FS_TEST_FILE);
+      printf("[FAIL] fs_concurrent_read: seed write failed\n");
+      return 0;
+    }
+    written += sizeof(init_buf);
+  }
+  close(fd);
+
+  volatile int done = 0;
+  volatile int ok = 1;
+  fs_reader_ctx_t r1 = {FS_TEST_FILE, 97, &done, &ok};
+  fs_reader_ctx_t r2 = {FS_TEST_FILE, 173, &done, &ok};
+
+  if (new_task(kernel_proc, fs_concurrent_reader, &r1) < 0 ||
+      new_task(kernel_proc, fs_concurrent_reader, &r2) < 0) {
+    unlink(FS_TEST_FILE);
+    printf("[FAIL] fs_concurrent_read: new_task failed\n");
+    return 0;
+  }
+
+  while (done < 2)
+    schedule();
+
+  unlink(FS_TEST_FILE);
+  printf("[%s] fs_concurrent_read (2 tasks, %d bytes)\n", ok ? "PASS" : "FAIL",
+         FS_TEST_BYTES);
+  return ok;
+}
+
+typedef struct {
+  const char *path;
+  volatile int writer_done;
+  volatile int reader_done;
+  volatile int ok;
+} fs_race_ctx_t;
+
+static void fs_trunc_writer(void *arg) {
+  fs_race_ctx_t *ctx = (fs_race_ctx_t *)arg;
+  int fd = open(ctx->path, O_WRONLY | O_TRUNC);
+  if (fd < 0) {
+    ctx->ok = 0;
+    ctx->writer_done = 1;
+    return;
+  }
+  const char *msg = "NEW_DATA";
+  if (write(fd, (const uint8_t *)msg, 8) != 8)
+    ctx->ok = 0;
+  close(fd);
+  ctx->writer_done = 1;
+}
+
+static void fs_stale_reader(void *arg) {
+  fs_race_ctx_t *ctx = (fs_race_ctx_t *)arg;
+  int fd = open(ctx->path, O_RDONLY);
+  if (fd < 0) {
+    ctx->ok = 0;
+    ctx->reader_done = 1;
+    return;
+  }
+
+  // Wait until the other task truncates & overwrites the same file
+  while (!ctx->writer_done)
+    schedule();
+
+  uint8_t buf[32];
+  int r = read(fd, buf, sizeof(buf) - 1);
+  if (r != 8) {
+    ctx->ok = 0;
+  } else {
+    buf[r] = '\0';
+    if (strcmp((char *)buf, "NEW_DATA") != 0)
+      ctx->ok = 0;
+  }
+
+  close(fd);
+  ctx->reader_done = 1;
+}
+
+static int test_fs_concurrent_open_write_read(void) {
+  const char *path = "/fs_race.txt";
+  unlink(path);
+
+  int fd = open(path, O_CREATE | O_WRONLY | O_TRUNC);
+  if (fd < 0 || write(fd, (const uint8_t *)"OLD_CONTENT_1234", 16) != 16) {
+    if (fd >= 0)
+      close(fd);
+    unlink(path);
+    printf("[FAIL] fs_stale_inode: seed failed\n");
+    return 0;
+  }
+  close(fd);
+
+  fs_race_ctx_t ctx = {
+      .path = path, .writer_done = 0, .reader_done = 0, .ok = 1};
+  new_task(kernel_proc, fs_stale_reader, &ctx);
+  new_task(kernel_proc, fs_trunc_writer, &ctx);
+
+  while (!ctx.reader_done || !ctx.writer_done)
+    schedule();
+
+  unlink(path);
+  printf("[%s] fs_concurrent_open_write_read\n", ctx.ok ? "PASS" : "FAIL");
+  return ctx.ok;
+}
+
+/* ---------- Test D: unlink + create (inode number reuse) ---------- */
+static int test_fs_unlink_reuse(void) {
+  const char *path = "/reuse.txt";
+  uint8_t buf[32];
+  int ok = 1;
+
+  unlink(path);
+
+  int fd = open(path, O_CREATE | O_WRONLY | O_TRUNC);
+  if (fd < 0 || write(fd, (const uint8_t *)"OLD_DATA_1234", 13) != 13) {
+    if (fd >= 0)
+      close(fd);
+    unlink(path);
+    printf("[FAIL] fs_unlink_reuse: initial write failed\n");
+    return 0;
+  }
+  close(fd);
+
+  // Free the inode, then recreate so the same inode number is reused
+  if (unlink(path) < 0)
+    ok = 0;
+
+  fd = open(path, O_CREATE | O_WRONLY | O_TRUNC);
+  if (fd < 0 || write(fd, (const uint8_t *)"hi", 2) != 2) {
+    if (fd >= 0)
+      close(fd);
+    unlink(path);
+    printf("[FAIL] fs_unlink_reuse: second write failed\n");
+    return 0;
+  }
+  close(fd);
+
+  fd = open(path, O_RDONLY);
+  if (fd < 0) {
+    ok = 0;
+  } else {
+    int n = read(fd, buf, sizeof(buf) - 1);
+    if (n != 2 || buf[0] != 'h' || buf[1] != 'i')
+      ok = 0;
+    close(fd);
+  }
+
+  unlink(path);
+  printf("[%s] fs_unlink_reuse (inode reused, expected 2 bytes)\n",
+         ok ? "PASS" : "FAIL");
+  return ok;
+}
+
+/* ---------- Test E: 5 passes over 40 files (/c/00 .. /c/39) ---------- */
+static int test_fs_icache_thrash(void) {
+  int ok = 1;
+  char nm[8] = "/c/00";
+
+  mkdir("/c");
+  for (int i = 0; i < 40; i++) {
+    nm[3] = (char)('0' + i / 10);
+    nm[4] = (char)('0' + i % 10);
+    unlink(nm);
+    if (create(nm) < 0)
+      ok = 0;
+  }
+
+  for (int pass = 0; pass < 5; pass++) {
+    for (int i = 0; i < 40; i++) {
+      nm[3] = (char)('0' + i / 10);
+      nm[4] = (char)('0' + i % 10);
+      int h = open(nm, O_RDONLY);
+      if (h < 0) {
+        ok = 0;
+      } else {
+        close(h);
+      }
+    }
+  }
+
+  for (int i = 0; i < 40; i++) {
+    nm[3] = (char)('0' + i / 10);
+    nm[4] = (char)('0' + i % 10);
+    unlink(nm);
+  }
+  rmdir("/c");
+
+  printf("[%s] fs_icache_thrash (5 passes x 40 files)\n", ok ? "PASS" : "FAIL");
+  return ok;
+}
+
+/* ---------- Test F: Referenced inode cannot be evicted ---------- */
+static int test_fs_ref_no_evict(void) {
+  const char *kept = "/ic_ref.txt";
+  uint8_t buf[16];
+  char nm[10] = "/r/00";
+  int ok = 1;
+
+  unlink(kept);
+  int fd_seed = open(kept, O_CREATE | O_WRONLY | O_TRUNC);
+  if (fd_seed < 0 || write(fd_seed, (const uint8_t *)"REFD_OK", 7) != 7) {
+    if (fd_seed >= 0)
+      close(fd_seed);
+    unlink(kept);
+    printf("[FAIL] fs_ref_no_evict: seed failed (%d)\n", fd_seed);
+    return 0;
+  }
+  close(fd_seed);
+
+  int fd_keep = open(kept, O_RDONLY);
+  if (fd_keep < 0) {
+    unlink(kept);
+    printf("[FAIL] fs_ref_no_evict: open failed (%d)\n", fd_keep);
+    return 0;
+  }
+
+  mkdir("/r");
+  for (int i = 0; i < 35; i++) {
+    nm[3] = (char)('0' + i / 10);
+    nm[4] = (char)('0' + i % 10);
+    unlink(nm);
+    int fd = open(nm, O_CREATE | O_WRONLY | O_TRUNC);
+    if (fd < 0) {
+      printf("  [ERR] fs_ref_no_evict: churn open %s failed (%d)\n", nm, fd);
+      ok = 0;
+    } else {
+      uint8_t tag = (uint8_t)('A' + (i % 26));
+      int w = write(fd, &tag, 1);
+      if (w != 1) {
+        printf("  [ERR] fs_ref_no_evict: churn write %s returned %d\n", nm, w);
+        ok = 0;
+      }
+      close(fd);
+    }
+  }
+
+  int r = read(fd_keep, buf, sizeof(buf) - 1);
+  if (r != 7) {
+    printf("  [ERR] fs_ref_no_evict: kept read returned %d (expected 7)\n", r);
+    ok = 0;
+  } else {
+    buf[r] = '\0';
+    if (strcmp((char *)buf, "REFD_OK") != 0) {
+      printf("  [ERR] fs_ref_no_evict: kept data '%s' != 'REFD_OK'\n",
+             (char *)buf);
+      ok = 0;
+    }
+  }
+  close(fd_keep);
+
+  for (int i = 0; i < 35; i++) {
+    nm[3] = (char)('0' + i / 10);
+    nm[4] = (char)('0' + i % 10);
+    unlink(nm);
+  }
+  rmdir("/r");
+  unlink(kept);
+
+  printf("[%s] fs_ref_no_evict\n", ok ? "PASS" : "FAIL");
+  return ok;
+}
+
+/* ---------- Test G: Multiple independent opens ---------- */
+static int test_fs_multi_open_offsets(void) {
+  const char *path = "/ic_multi.txt";
+  uint8_t b1[8], b2[8];
+  int ok = 1;
+
+  unlink(path);
+  int fd = open(path, O_CREATE | O_WRONLY | O_TRUNC);
+  if (fd < 0 || write(fd, (const uint8_t *)"ABCDEF", 6) != 6) {
+    if (fd >= 0)
+      close(fd);
+    unlink(path);
+    printf("[FAIL] fs_multi_open_offsets: seed failed (%d)\n", fd);
+    return 0;
+  }
+  close(fd);
+
+  int fd1 = open(path, O_RDONLY);
+  int fd2 = open(path, O_RDONLY);
+  if (fd1 < 0 || fd2 < 0) {
+    if (fd1 >= 0)
+      close(fd1);
+    if (fd2 >= 0)
+      close(fd2);
+    unlink(path);
+    printf("[FAIL] fs_multi_open_offsets: open failed (fd1=%d fd2=%d)\n", fd1,
+           fd2);
+    return 0;
+  }
+
+  int r1 = read(fd1, b1, 3);
+  if (r1 != 3 || b1[0] != 'A' || b1[1] != 'B' || b1[2] != 'C') {
+    printf("  [ERR] fs_multi_open_offsets: fd1 first read returned %d\n", r1);
+    ok = 0;
+  }
+  int r2 = read(fd2, b2, 3);
+  if (r2 != 3 || b2[0] != 'A' || b2[1] != 'B' || b2[2] != 'C') {
+    printf("  [ERR] fs_multi_open_offsets: fd2 first read returned %d\n", r2);
+    ok = 0;
+  }
+  int r3 = read(fd1, b1, 3);
+  if (r3 != 3 || b1[0] != 'D' || b1[1] != 'E' || b1[2] != 'F') {
+    printf("  [ERR] fs_multi_open_offsets: fd1 second read returned %d\n", r3);
+    ok = 0;
+  }
+
+  close(fd1);
+  close(fd2);
+  unlink(path);
+
+  printf("[%s] fs_multi_open_offsets\n", ok ? "PASS" : "FAIL");
+  return ok;
+}
+
+/* ---------- Test H: Cache/fd saturation with every entry referenced ----------
+ */
+#define SAT_TRY 40
+static int test_fs_cache_saturation(void) {
+  int fds[SAT_TRY];
+  int opened = 0;
+  int ok = 1;
+  char nm[10] = "/s/00";
+
+  mkdir("/s");
+  for (int i = 0; i < SAT_TRY; i++) {
+    nm[3] = (char)('0' + i / 10);
+    nm[4] = (char)('0' + i % 10);
+    unlink(nm);
+    int fd = open(nm, O_CREATE | O_WRONLY | O_TRUNC);
+    if (fd < 0) {
+      printf("  [ERR] fs_cache_saturation: seed open %s failed (%d)\n", nm, fd);
+      ok = 0;
+      break;
+    }
+    uint8_t v = (uint8_t)(0x40 + i);
+    if (write(fd, &v, 1) != 1) {
+      printf("  [ERR] fs_cache_saturation: seed write %s failed\n", nm);
+      ok = 0;
+    }
+    close(fd);
+  }
+
+  for (int i = 0; i < SAT_TRY; i++) {
+    nm[3] = (char)('0' + i / 10);
+    nm[4] = (char)('0' + i % 10);
+    int fd = open(nm, O_RDONLY);
+    if (fd < 0)
+      break;
+    fds[opened++] = fd;
+  }
+
+  if (opened == 0 || opened == SAT_TRY) {
+    printf("  [ERR] fs_cache_saturation: unexpected opened count %d\n", opened);
+    ok = 0;
+  }
+
+  for (int i = 0; i < opened; i++) {
+    uint8_t v = 0;
+    int r = read(fds[i], &v, 1);
+    if (r != 1 || v != (uint8_t)(0x40 + i)) {
+      printf(
+          "  [ERR] fs_cache_saturation: fd[%d] read=%d val=0x%x (exp 0x%x)\n",
+          i, r, v, 0x40 + i);
+      ok = 0;
+    }
+    close(fds[i]);
+  }
+
+  for (int i = 0; i < SAT_TRY; i++) {
+    nm[3] = (char)('0' + i / 10);
+    nm[4] = (char)('0' + i % 10);
+    unlink(nm);
+  }
+  rmdir("/s");
+
+  printf("[%s] fs_cache_saturation (held %d open)\n", ok ? "PASS" : "FAIL",
+         opened);
+  return ok;
+}
+
+/* ---------- Test I: Unlink while open ---------- */
+static int test_fs_unlink_while_open(void) {
+  const char *path = "/ic_unlink.txt";
+  const char *reclaim = "/ic_reclaim.txt";
+  uint8_t buf[16];
+  int ok = 1;
+
+  unlink(path);
+  unlink(reclaim);
+
+  int fd = open(path, O_CREATE | O_WRONLY | O_TRUNC);
+  if (fd < 0 || write(fd, (const uint8_t *)"HELLO", 5) != 5) {
+    if (fd >= 0)
+      close(fd);
+    unlink(path);
+    printf("[FAIL] fs_unlink_while_open: seed failed (%d)\n", fd);
+    return 0;
+  }
+  close(fd);
+
+  fd = open(path, O_RDWR);
+  if (fd < 0) {
+    unlink(path);
+    printf("[FAIL] fs_unlink_while_open: open O_RDWR failed (%d)\n", fd);
+    return 0;
+  }
+
+  int u = unlink(path);
+  if (u < 0) {
+    printf("  [ERR] fs_unlink_while_open: unlink while open failed (%d)\n", u);
+    ok = 0;
+  }
+
+  int gone = open(path, O_RDONLY);
+  if (gone >= 0) {
+    printf("  [ERR] fs_unlink_while_open: path still openable after unlink "
+           "(fd=%d)\n",
+           gone);
+    close(gone);
+    ok = 0;
+  }
+
+  int r = read(fd, buf, 3);
+  if (r != 3 || buf[0] != 'H' || buf[1] != 'E' || buf[2] != 'L') {
+    printf(
+        "  [ERR] fs_unlink_while_open: read on open unlinked fd returned %d\n",
+        r);
+    ok = 0;
+  }
+
+  int w = write(fd, (const uint8_t *)"P!", 2);
+  if (w != 2) {
+    printf(
+        "  [ERR] fs_unlink_while_open: write on open unlinked fd returned %d\n",
+        w);
+    ok = 0;
+  }
+
+  close(fd);
+
+  int fd_new = open(reclaim, O_CREATE | O_RDWR | O_TRUNC);
+  if (fd_new < 0) {
+    printf("  [ERR] fs_unlink_while_open: open reclaim file failed (%d)\n",
+           fd_new);
+    ok = 0;
+  } else {
+    int rr = read(fd_new, buf, sizeof(buf));
+    if (rr != 0) {
+      printf(
+          "  [ERR] fs_unlink_while_open: new file not empty (read %d bytes)\n",
+          rr);
+      ok = 0;
+    }
+    close(fd_new);
+    unlink(reclaim);
+  }
+
+  printf("[%s] fs_unlink_while_open\n", ok ? "PASS" : "FAIL");
+  return ok;
+}
+
+void test_fs(void) {
+  int passed = 0;
+  passed += test_fs_flags_and_truncate();
+  passed += test_fs_concurrent_read();
+  passed += test_fs_concurrent_open_write_read();
+  passed += test_fs_unlink_reuse();
+  passed += test_fs_icache_thrash();
+  passed += test_fs_ref_no_evict();
+  passed += test_fs_multi_open_offsets();
+  passed += test_fs_cache_saturation();
+  passed += test_fs_unlink_while_open();
+  printf("Summary: %d/9 fs test suites passed.\n", passed);
+}
+
 void test(char *args[], int argc) {
-  if (argc == 0 || argc > 1) {
-    printf("USAGE: test [tasks|...]\n");
-  } else if (strcmp("tasks", args[0]) == 0)
+  if (argc != 1) {
+    printf("USAGE: test [tasks|fs]\n");
+  } else if (strcmp("tasks", args[0]) == 0) {
     test_tasks();
-  return;
+  } else if (strcmp("fs", args[0]) == 0) {
+    test_fs();
+  } else {
+    printf("USAGE: test [tasks|fs]\n");
+  }
 }
