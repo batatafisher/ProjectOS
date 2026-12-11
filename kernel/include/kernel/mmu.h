@@ -34,4 +34,6 @@ void *krealloc(void *ptr, size_t size);
 size_t get_heap_size_u();
 int get_pages_u();
 
+uint32_t address_space_create(void);
+
 #endif

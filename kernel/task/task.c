@@ -17,6 +17,7 @@ const uint64_t stack_guard = 0x10eab47c129ffac8;
 void exit_task() {
   cli();
   current_task->state = TASK_ZOMBIE;
+  wake_all(&current_task->sleep_queue);
   schedule();
   kerror("zombie task rescheduled");
 }

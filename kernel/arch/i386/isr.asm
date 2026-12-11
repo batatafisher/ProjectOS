@@ -33,9 +33,20 @@ isr_stub_%+%1:
     iret
 %endmacro
 
+global isr128
+
+isr128:
+    pusha
+    push esp
+    call syscall_handler
+    add esp, 4
+    popa
+    iret
+
 
 extern hardware_interrupt_handler
 extern exception_handler
+extern syscall_handler
 isr_no_err_stub 0
 isr_no_err_stub 1
 isr_no_err_stub 2

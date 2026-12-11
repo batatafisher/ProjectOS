@@ -68,6 +68,7 @@ int unlink(const char *path);
 int rmdir(const char *path);
 int close(int fd);
 int state(const char *path);
+int seek(int fd, uint32_t offset);
 
 int fd_install(vfs_file_t *file); // for testing
 

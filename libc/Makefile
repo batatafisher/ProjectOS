@@ -51,11 +51,15 @@ string/strcmp.o \
 string/strcpy.o \
 string/strcat.o \
 string/strstr.o \
+string/strchr.o \
 string/strncmp.o \
 string/split_with.o \
 
 HOSTEDOBJS=\
 $(ARCH_HOSTEDOBJS) \
+unistd/read.o \
+unistd/write.o \
+syscall/syscall3.o\
 
 OBJS=\
 $(FREEOBJS) \
@@ -63,8 +67,7 @@ $(HOSTEDOBJS) \
 
 LIBK_OBJS=$(FREEOBJS:.o=.libk.o)
 
-#BINARIES=libc.a libk.a # Not ready for libc yet.
-BINARIES=libk.a
+BINARIES=libc.a libk.a
 
 .PHONY: all clean install install-headers install-libs
 .SUFFIXES: .o .libk.o .c .S
@@ -80,7 +83,7 @@ libk.a: $(LIBK_OBJS)
 .c.o:
 	$(CC) -MD -c $< -o $@ -std=gnu11 $(CFLAGS) $(CPPFLAGS)
 
-.c.S:
+.S.o:
 	$(CC) -MD -c $< -o $@ $(CFLAGS) $(CPPFLAGS)
 
 .c.libk.o:

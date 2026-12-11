@@ -84,7 +84,7 @@ static int keyboard_read(vfs_file_t *fd, uint8_t *buffer, size_t size) {
     return 0;
 
   size_t bytes_read = 0;
-  uint8_t c;
+  char c;
   uint32_t flags = irq_save();
 
   while (bytes_read < size) {

@@ -1,4 +1,3 @@
-#include "fs/vfs.h"
 #include <fs/pipe.h>
 #include <kernel/asmutils.h>
 #include <kernel/mmu.h>

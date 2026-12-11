@@ -22,6 +22,7 @@ typedef struct {
   int (*stat)(const char *path);
   int (*truncate)(const char *path, size_t length);
   int (*ftruncate)(int fd, size_t length);
+  int (*seek)(int fd, uint32_t offset);
 
   int (*init_fs)();
 } vfs_driver_t;
@@ -38,7 +39,8 @@ vfs_driver_t ext2 = {.create = create_ext2,
                      .init_fs = init_ext2,
                      .rmdir = remove_dir_ext2,
                      .truncate = truncate_ext2,
-                     .ftruncate = ftruncate_ext2};
+                     .ftruncate = ftruncate_ext2,
+                     .seek = seek_ext2};
 
 vfs_driver_t *active_fs = &ext2;
 
@@ -250,6 +252,30 @@ int ftruncate(int fd, size_t length) {
   return r;
 }
 
+int seek(int fd, uint32_t offset) {
+  vfs_file_t *file = file_get(fd);
+
+  if (!file)
+    return -ERROR_BAD_FD;
+
+  if (file->ops != &fs_file_ops) {
+    file_put(file);
+    return -ERROR_BAD_FD;
+  }
+
+  fs_lock();
+
+  int r = -ERROR_FILESYSTEM;
+
+  if (active_fs && active_fs->seek)
+    r = active_fs->seek((int)(intptr_t)file->priv, offset);
+
+  fs_unlock();
+
+  file_put(file);
+  return r;
+}
+
 int open(const char *path, uint32_t flags) {
 
   fs_lock();
@@ -369,6 +395,10 @@ int close(int fd) {
   }
 
   current_proc->fds[fd] = NULL;
+  if (file->is_static) {
+    irq_restore(flags);
+    return 0;
+  }
 
   irq_restore(flags);
 

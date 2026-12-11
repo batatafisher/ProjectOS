@@ -3,6 +3,7 @@
 #include <kernel/mmu.h>
 #include <kernel/panic.h>
 #include <stdint.h>
+#include <string.h>
 
 extern char text_start[], text_end[], rodata_start[], rodata_end[];
 
@@ -91,4 +92,31 @@ void unmap_page(void *virtualaddr) {
   pt[ptindex] = 0; // Clear the page table entry
 
   asm volatile("invlpg (%0)" ::"r"(virtualaddr) : "memory");
+}
+
+uint32_t address_space_create(void) {
+  uint32_t pd_phys = (uint32_t)pmm_alloc_page();
+  if (!pd_phys)
+    return 0;
+
+  uint32_t flags = irq_save(); // protects the shared scratch vaddr
+
+  map_page((void *)pd_phys, SCRATCH_PD_VADDR, 0x2);
+  uint32_t *pd = (uint32_t *)SCRATCH_PD_VADDR;
+
+  memset(pd, 0, PAGE_SIZE);
+
+  uint32_t *kernel_pd = (uint32_t *)PD_VMA;
+
+  // Share kernel mappings (PDEs 768..1022).
+  for (int i = 768; i < 1023; i++)
+    pd[i] = kernel_pd[i];
+
+  // Recursive mapping.
+  pd[1023] = pd_phys | 0x1 | 0x2;
+
+  unmap_page(SCRATCH_PD_VADDR);
+  irq_restore(flags);
+
+  return pd_phys;
 }

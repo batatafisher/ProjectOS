@@ -8,5 +8,6 @@
 #define PT_BASE_VMA ((unsigned long)RECURSIVE_SLOT << 22)
 #define PD_VMA (PT_BASE_VMA + ((unsigned long)RECURSIVE_SLOT << 12))
 #define PT_VADDR(pdindex) ((unsigned long *)(PT_BASE_VMA + ((pdindex) << 12)))
+#define SCRATCH_PD_VADDR ((void *)0xFFBFF000)
 
 #endif

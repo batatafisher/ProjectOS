@@ -4,4 +4,5 @@
 ./headers.sh
 ./build.sh
 ./iso.sh
+./bin.sh
 ./qemu.sh

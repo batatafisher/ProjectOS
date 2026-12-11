@@ -2,6 +2,8 @@
 
 #if defined(__is_libk)
 #include <kernel/panic.h>
+#else
+#include <stdio.h>
 #endif
 
 __attribute__((__noreturn__)) void abort(void) {

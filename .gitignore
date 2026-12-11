@@ -4,3 +4,4 @@
 isodir
 sysroot
 compile_commands.json
+programs/bin

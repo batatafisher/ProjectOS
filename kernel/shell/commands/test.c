@@ -1,6 +1,7 @@
 #include "commands.h"
 #include <fs/pipe.h>
 #include <fs/vfs.h>
+#include <kernel/elf.h>
 #include <kernel/mmu.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -1581,6 +1582,28 @@ void test_fs(void) {
   printf("Summary: %d/16 fs test suites passed.\n", passed);
 }
 
+void test_elf() {
+  int fd = open("/bin/test.elf", O_RDWR);
+  if (fd < 0) {
+    printf("open return error code %d", -fd);
+    return;
+  }
+  elf_exec_t elf = elf32_load(fd);
+  if (elf.cr3 == 0 && elf.entry == 0) {
+    printf("error error!!");
+    return;
+  }
+
+  proc_t *process = create_process_32(elf.cr3, NULL);
+  if (process == NULL) {
+    printf("unable to create process");
+    return;
+  }
+  void (*entry)(void *) = (void (*)(void *))(uintptr_t)elf.entry;
+  int tid = new_task(process, entry, NULL);
+  wait_task(tid);
+}
+
 void test(char *args[], int argc) {
   if (argc != 1) {
     printf("USAGE: test [tasks|fs]\n");
@@ -1588,7 +1611,9 @@ void test(char *args[], int argc) {
     test_tasks();
   } else if (strcmp("fs", args[0]) == 0) {
     test_fs();
+  } else if (strcmp("elf", args[0]) == 0) {
+    test_elf();
   } else {
-    printf("USAGE: test [tasks|fs]\n");
+    printf("USAGE: test [tasks|fs|elf]\n");
   }
 }

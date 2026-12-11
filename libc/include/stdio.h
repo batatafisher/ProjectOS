@@ -6,8 +6,6 @@
 #include <stdint.h>
 #include <sys/cdefs.h>
 
-#include <fs/vfs.h> // TODO: after userspace consider using syscalls instead
-
 #define EOF (-1)
 
 #ifdef __cplusplus

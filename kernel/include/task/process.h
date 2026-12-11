@@ -1,6 +1,7 @@
 #ifndef _TASK_PROCESS_H
 #define _TASK_PROCESS_H
 
+#include <fs/vfs.h>
 #include <stdint.h>
 
 #define MAX_FILES 16
@@ -17,5 +18,6 @@ extern proc_t *kernel_proc;
 extern proc_t *current_proc;
 
 void init_processes(void);
+proc_t *create_process_32(uint32_t cr3, vfs_file_t **fds);
 
 #endif

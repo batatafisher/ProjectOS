@@ -187,6 +187,7 @@ int stat_ext2(const char *path);
 int truncate_ext2(const char *path, size_t length);
 int ftruncate_ext2(int fd, size_t length);
 
+int seek_ext2(int fd, uint32_t offset);
 int open_ext2(const char *path, uint32_t flags);
 int close_ext2(int fd);
 

@@ -1,5 +1,4 @@
 #include "fs/vfs.h"
-#include "kernel/asmutils.h"
 #include <drivers/ata.h>
 #include <fs/ext2.h>
 #include <kernel/klib.h>
@@ -1105,11 +1104,16 @@ int open_ext2(const char *path, uint32_t flags) {
 
   ext2_inodes *inode = &cached_inode->inode;
 
-  if (flags & O_TRUNC && flags & O_WRONLY) {
-    err = truncate_inode_ext2(inode_num, inode, 0);
-    if (err != NO_ERROR) {
-      inode_put(cached_inode);
-      return err;
+  if (flags & O_WRONLY) {
+    if ((inode->i_mode & 0xF000) == 0x4000)
+      return -ERROR_EXPECTED_FILE_FOUND_DIR;
+
+    if (flags & O_TRUNC) {
+      err = truncate_inode_ext2(inode_num, inode, 0);
+      if (err != NO_ERROR) {
+        inode_put(cached_inode);
+        return err;
+      }
     }
   }
 
@@ -1409,6 +1413,7 @@ int unlink_ext2(const char *path) {
             }
             cached_target_inode->unlinked = true;
             if (!write_inode(target_inode_num, &target_inode)) {
+              inode_put(cached_target_inode);
               inode_put(inode);
               return -ERROR_STORAGE_DRIVER;
             }
@@ -1439,6 +1444,13 @@ int unlink_ext2(const char *path) {
   inode_put(inode);
 
   return -ERROR_FILE_NOT_FOUND;
+}
+
+int seek_ext2(int fd, uint32_t offset) {
+  if (fd < 0 || fd >= MAX_FILES || !open_files[fd].used)
+    return -ERROR_FILESYSTEM;
+  open_files[fd].offset = offset;
+  return NO_ERROR;
 }
 
 int list_dir_ext2(const char *path, dir_info_t *out_entries, int max_entries) {

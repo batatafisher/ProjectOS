@@ -1,5 +1,9 @@
 #include "commands/commands.h"
 #include "fs/pipe.h"
+#include "kernel/elf.h"
+#include "task/process.h"
+#include "task/scheduler.h"
+#include "task/task.h"
 #include <fs/vfs.h>
 #include <input/keyboard.h>
 #include <kernel/asmutils.h>
@@ -7,6 +11,7 @@
 #include <kernel/shell.h>
 #include <kernel/tty.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -162,9 +167,7 @@ int split_shell_command(char *str, char *args[], int max_args) {
   return argc;
 }
 
-void shell(char *command) {
-  char *argv[16];
-  int argc = split_shell_command(command, argv, 16);
+void shell_builtins(char *argv[], int argc) {
   if (argc == 0)
     printf("ERROR: no command was provided\n");
   else {
@@ -172,6 +175,7 @@ void shell(char *command) {
     while (strcmp(argv[0], command_registry[i].name) != 0) {
       i++;
       if (i >= num_commands) {
+
         printf("%s : command not found\n", argv[0]);
         clear_shell_buffer();
         return;
@@ -181,6 +185,51 @@ void shell(char *command) {
   }
   clear_shell_buffer();
   return;
+}
+
+void shell(char *command) {
+  char *argv[16];
+  int argc = split_shell_command(command, argv, 16);
+  if (argc == 0)
+    printf("ERROR: no command was provided\n");
+  else {
+    if (strchr(argv[0], '/') != NULL) {
+      char *path = (char *)kmalloc(CD_PATH_MAX);
+      if (path == NULL) {
+        printf("unexpected error");
+        return;
+      }
+      memcpy(path, argv[0], strlen(argv[0]) + 1);
+      path = get_full_path(path);
+      int fd = open(path, O_RDONLY);
+      if (fd < 0) {
+        printf("Failed to open file!\n");
+        close(fd);
+        return;
+      }
+      elf_exec_t elf = elf32_load(fd);
+      if (elf.cr3 == 0 && elf.entry == 0) {
+        printf("failed to excute file\n");
+        close(fd);
+        return;
+      }
+      proc_t *process = create_process_32(
+          elf.cr3, NULL); // TODO: might be replaced by fork/exec later
+      if (!process) {
+        printf("failed to create process!\n");
+        close(fd);
+        return;
+      }
+      void (*entry)(void *) = (void (*)(void *))(uintptr_t)elf.entry;
+      int tid = new_task(process, entry, NULL);
+      wait_task(tid);
+      close(fd);
+      clear_shell_buffer();
+      return;
+    } else
+      shell_builtins(argv, argc); // NOTE: used now until i port the rest of the
+                                  // commands as excutables
+  }
 }
 
 int once = 1;

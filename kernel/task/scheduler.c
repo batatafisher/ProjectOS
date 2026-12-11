@@ -95,8 +95,31 @@ void wait(wait_queue_t *q) {
     q->tail = current_task;
   }
   current_task->state = TASK_BLOCKED;
-  irq_restore(flags);
   schedule();
+  irq_restore(flags);
+}
+
+void wait_task(int tid) {
+  int flags = irq_save();
+  if (tid < 0 || tid >= MAX_TASKS) {
+    irq_restore(flags);
+    return;
+  }
+  if (tasks[tid] == NULL || tasks[tid]->state == TASK_ZOMBIE) {
+    irq_restore(flags);
+    return;
+  }
+  current_task->next = NULL;
+  wait_queue_t *q = &tasks[tid]->sleep_queue;
+  if (!q->tail) {
+    q->head = q->tail = current_task;
+  } else {
+    q->tail->next = current_task;
+    q->tail = current_task;
+  }
+  current_task->state = TASK_BLOCKED;
+  schedule();
+  irq_restore(flags);
 }
 
 void wake_all(wait_queue_t *q) {

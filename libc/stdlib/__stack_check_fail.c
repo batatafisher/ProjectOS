@@ -1,8 +1,9 @@
 #include <stdint.h>
-#include <stdlib.h>
 
 #if defined(__is_libk)
 #include <kernel/panic.h>
+#else
+#include <stdlib.h>
 #endif
 
 #if UINT32_MAX == UINTPTR_MAX

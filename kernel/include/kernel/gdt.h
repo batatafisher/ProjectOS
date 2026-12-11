@@ -12,4 +12,4 @@ struct GDT {
 
 void init_gdt();
 
-#endif // !_KERNEL_GDT_H
+#endif

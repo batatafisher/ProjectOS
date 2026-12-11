@@ -1,5 +1,6 @@
 #include <arch/i386/faults_handler.h>
 #include <kernel/idt.h>
+#include <stdint.h>
 #include <stdnoreturn.h>
 
 #define IDT_MAX_DESCRIPTORS 256
@@ -7,6 +8,7 @@
 static bool vectors[IDT_MAX_DESCRIPTORS];
 
 extern void *isr_stub_table[];
+extern void isr128(void);
 
 __attribute__((aligned(0x10))) static idt_entry_t
     idt[256]; // Create an array of IDT entries; aligned for performance
@@ -40,6 +42,9 @@ void init_idt() {
     idt_set_descriptor(vector, isr_stub_table[vector], 0x8E);
     vectors[vector] = true;
   }
+
+  // system calls
+  idt_set_descriptor(0x80, (uint32_t *)isr128, 0xEE);
 
   __asm__ volatile("lidt %0" : : "m"(idtr)); // load the new IDT
 }

@@ -68,6 +68,14 @@ input/input.o \
 TTY_OBJS=\
 tty/tty.o \
 
+LOADER_OBJS=\
+loader/elf.o \
+
+SYSCALL_OBJS=\
+syscall/syscall.o \
+syscall/sys_read.o \
+syscall/sys_write.o \
+
 
 KERNEL_OBJS=\
 $(KERNEL_ARCH_OBJS) \
@@ -75,8 +83,10 @@ kernel/kernel.o \
 kernel/panic.o \
 $(DRIVERS_OBJS) \
 $(MEMORY_OBJS) \
+$(SYSCALL_OBJS) \
 $(SHELL_OBJS) \
 $(TTY_OBJS) \
+$(LOADER_OBJS) \
 $(INPUT_OBJS) \
 $(FILESYSTEM_OBJS) \
 $(TASK_OBJS) \
