@@ -73,8 +73,11 @@ loader/elf.o \
 
 SYSCALL_OBJS=\
 syscall/syscall.o \
-syscall/sys_read.o \
-syscall/sys_write.o \
+syscall/fd_io/sys_read.o \
+syscall/fd_io/sys_write.o \
+syscall/fd_io/sys_close.o \
+syscall/fd_io/sys_lseek.o \
+syscall/fs/sys_open.o \
 
 
 KERNEL_OBJS=\

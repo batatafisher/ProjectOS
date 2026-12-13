@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/types.h>
 
 #define NO_ERROR 0
 #define ERROR_DIR_NOT_FOUND 1
@@ -68,7 +69,7 @@ int unlink(const char *path);
 int rmdir(const char *path);
 int close(int fd);
 int state(const char *path);
-int seek(int fd, uint32_t offset);
+off_t seek(int fd, off_t offset);
 
 int fd_install(vfs_file_t *file); // for testing
 

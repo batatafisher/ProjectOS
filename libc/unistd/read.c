@@ -2,6 +2,6 @@
 #include <syscall.h>
 #include <unistd.h>
 
-size_t read(int fd, void *buffer, size_t count) {
+ssize_t read(int fd, void *buffer, size_t count) {
   return syscall3(SYS_READ, fd, (int)buffer, count);
 }

@@ -1,0 +1,5 @@
+#include <sys/syscall.h>
+#include <syscall.h>
+#include <unistd.h>
+
+ssize_t close(int fd) { return syscall1(SYS_CLOSE, fd); }

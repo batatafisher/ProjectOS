@@ -252,7 +252,7 @@ int ftruncate(int fd, size_t length) {
   return r;
 }
 
-int seek(int fd, uint32_t offset) {
+off_t seek(int fd, off_t offset) {
   vfs_file_t *file = file_get(fd);
 
   if (!file)

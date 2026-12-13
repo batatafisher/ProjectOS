@@ -59,7 +59,16 @@ HOSTEDOBJS=\
 $(ARCH_HOSTEDOBJS) \
 unistd/read.o \
 unistd/write.o \
-syscall/syscall3.o\
+unistd/close.o \
+unistd/lseek.o \
+fcntl/open.o \
+syscall/syscall0.o \
+syscall/syscall1.o \
+syscall/syscall2.o \
+syscall/syscall3.o \
+syscall/syscall4.o \
+syscall/syscall5.o \
+
 
 OBJS=\
 $(FREEOBJS) \

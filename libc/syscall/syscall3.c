@@ -1,6 +1,8 @@
+#include <stdint.h>
 #include <syscall.h>
 
-inline int syscall3(int number, int arg1, int arg2, int arg3) {
+inline int syscall3(int number, uintptr_t arg1, uintptr_t arg2,
+                    uintptr_t arg3) {
   int result;
 
   asm volatile("int $0x80"

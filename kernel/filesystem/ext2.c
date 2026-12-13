@@ -1,4 +1,3 @@
-#include "fs/vfs.h"
 #include <drivers/ata.h>
 #include <fs/ext2.h>
 #include <kernel/klib.h>
@@ -533,6 +532,7 @@ int resolve_path(const char *path, uint32_t *out_inode_num) {
 
   for (int i = 0; i < MAX_PATH_DEPTH; i++) {
     for (; path[p] != '\0'; p++) {
+
       if (path[p] != '/')
         break;
     }
@@ -864,7 +864,7 @@ int write_ext2(int fd, const uint8_t *data, size_t size) {
   if ((inode->i_mode & 0xF000) == 0x4000)
     return -ERROR_EXPECTED_FILE_FOUND_DIR;
 
-  uint32_t write_start = open_files[fd].offset;
+  off_t write_start = open_files[fd].offset;
   uint64_t write_end = (uint64_t)write_start + size;
 
   int start_block = write_start / BLOCK_SIZE;
@@ -950,7 +950,7 @@ int read_ext2(int fd, uint8_t *buffer, size_t size) {
   if ((inode->i_mode & 0xF000) == 0x4000)
     return -ERROR_EXPECTED_FILE_FOUND_DIR;
 
-  uint32_t read_start = open_files[fd].offset;
+  off_t read_start = open_files[fd].offset;
 
   if (read_start >= inode->i_size)
     return 0; // EOF
@@ -1446,11 +1446,11 @@ int unlink_ext2(const char *path) {
   return -ERROR_FILE_NOT_FOUND;
 }
 
-int seek_ext2(int fd, uint32_t offset) {
+off_t seek_ext2(int fd, off_t offset) {
   if (fd < 0 || fd >= MAX_FILES || !open_files[fd].used)
     return -ERROR_FILESYSTEM;
   open_files[fd].offset = offset;
-  return NO_ERROR;
+  return offset;
 }
 
 int list_dir_ext2(const char *path, dir_info_t *out_entries, int max_entries) {

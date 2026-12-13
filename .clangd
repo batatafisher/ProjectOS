@@ -6,6 +6,7 @@ CompileFlags:
   Add:
     - "--target=i686-elf"
     - "-ffreestanding"
-    - "-nostdlib"
-    - "-Ikernel/include"
-    - "-Ilibc/include"
+    - "-nostdinc"
+    - "-I/home/ilyas/Documents/Projects/ProjectOS-Remakev2/kernel/include"
+    - "-I/home/ilyas/Documents/Projects/ProjectOS-Remakev2/libc/include"
+    - "-isystem/usr/lib/clang/23/include"
