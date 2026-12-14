@@ -3,6 +3,8 @@
 
 #include <stdint.h>
 typedef struct {
+
+  uint32_t ds;
   uint32_t edi;
   uint32_t esi;
   uint32_t ebp;
@@ -16,8 +18,8 @@ typedef struct {
   uint32_t cs;
   uint32_t eflags;
 
-  // uint32_t useresp;
-  // uint32_t ss;
+  uint32_t useresp;
+  uint32_t ss;
 } registers_t;
 
 #endif

@@ -134,7 +134,7 @@ int elf32_load_P(int fd, Elf32_Phdr program) {
     bytes_to_write -= err;
     mem_size -= err;
     entry = (uint8_t *)(vaddr + bytes_written);
-    map_page(pmm_alloc_page(), entry, 0x2);
+    map_page(pmm_alloc_page(), entry, 0x6);
     memcpy(entry, buffer, err);
     if (bytes_to_write == 0 && mem_size > 0) {
       if (err <= PAGE_SIZE) {
@@ -158,7 +158,7 @@ int elf32_load_P(int fd, Elf32_Phdr program) {
         entry += PAGE_SIZE;
       else
         entry = (uint8_t *)vaddr;
-      map_page(pmm_alloc_page(), entry, 0x2);
+      map_page(pmm_alloc_page(), entry, 0x6);
       uint32_t chunk = mem_size;
       if (chunk > PAGE_SIZE)
         chunk = PAGE_SIZE;

@@ -77,7 +77,9 @@ syscall/fd_io/sys_read.o \
 syscall/fd_io/sys_write.o \
 syscall/fd_io/sys_close.o \
 syscall/fd_io/sys_lseek.o \
+syscall/fd_io/sys_exec.o \
 syscall/fs/sys_open.o \
+syscall/task/sys_exit.o \
 
 
 KERNEL_OBJS=\

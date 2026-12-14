@@ -1,9 +1,7 @@
 #ifndef _TASK_TASK_H
 #define _TASK_TASK_H
 
-#include <fs/vfs.h>
 #include <stdint.h>
-#include <task/process.h>
 
 #define STACK_SIZE (16 * 1024) // 16KiB
 #define TIME_SLICE 10
@@ -12,6 +10,8 @@
 #define STACK_PADDING 256
 
 typedef enum { TASK_RUNNING, TASK_READY, TASK_BLOCKED, TASK_ZOMBIE } t_state;
+
+typedef struct proc proc_t;
 
 typedef struct task task_t;
 
@@ -22,8 +22,12 @@ typedef struct wait_queue {
 
 typedef struct task {
   uint32_t *stack;
+  uint32_t *stack_top;
   uint32_t *esp;
   uint32_t stack_size;
+  uint32_t user_stack_base;
+  uint32_t user_stack_top;
+  uint32_t user_stack_size;
   uint32_t id;
   void (*entry)(void *);
   void *args;
@@ -42,5 +46,6 @@ extern const uint64_t stack_guard;
 
 int alloc_slot(task_t *task);
 int new_task(proc_t *process, void (*entry)(void *), void *args);
+void exit_task();
 
 #endif

@@ -20,6 +20,7 @@ typedef struct {
 } __attribute__((packed)) idtr_t;
 
 typedef struct {
+  uint32_t ds;
   uint32_t edi;
   uint32_t esi;
   uint32_t ebp;

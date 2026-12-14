@@ -1,5 +1,7 @@
+#include "arch/i386/gdt.h"
 #include "task/process.h"
 #include <kernel/asmutils.h>
+#include <kernel/gdt.h>
 #include <kernel/mmu.h>
 #include <kernel/panic.h>
 #include <stddef.h>
@@ -40,7 +42,6 @@ void reap_zombies(task_t *current) {
         continue; // don't reap the task that is currently running. trust me
                   // bro, this is a good idea
       tasks[i] = NULL;
-
       kfree(zombie->stack);
       kfree(zombie);
     }
@@ -78,7 +79,10 @@ void schedule(void) {
   next->state = TASK_RUNNING;
   next->remaining_time = next->time_slice;
   if (next != prev) {
+
     current_task = next;
+    if (next != idle_task && next->stack_top)
+      set_kernel_stack((uint32_t)next->stack_top);
     context_switch(&prev->esp,
                    next->esp); // resumes here when prev runs again
   }

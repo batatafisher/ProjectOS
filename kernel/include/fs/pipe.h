@@ -1,7 +1,7 @@
 #ifndef _FS_PIPE_H
 #define _FS_PIPE_H
 
-#include "task/task.h"
+#include "task/scheduler.h"
 #include <fs/vfs.h>
 #include <stddef.h>
 #include <stdint.h>

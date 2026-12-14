@@ -1,6 +1,7 @@
 #include <drivers/ata.h>
 #include <kernel/asmutils.h>
 #include <kernel/panic.h>
+#include <stddef.h>
 #include <task/scheduler.h>
 #include <task/task.h>
 

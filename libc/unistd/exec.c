@@ -1,0 +1,5 @@
+#include <sys/syscall.h>
+#include <syscall.h>
+#include <unistd.h>
+
+int exec(int fd) { return syscall1(SYS_EXEC, fd); }

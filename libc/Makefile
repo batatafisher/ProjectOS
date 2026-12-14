@@ -61,6 +61,7 @@ unistd/read.o \
 unistd/write.o \
 unistd/close.o \
 unistd/lseek.o \
+unistd/exec.o \
 fcntl/open.o \
 syscall/syscall0.o \
 syscall/syscall1.o \

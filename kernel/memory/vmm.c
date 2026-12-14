@@ -52,12 +52,11 @@ void map_page(void *physaddr, void *virtualaddr, unsigned int flags) {
     uint64_t *pmm_page = pmm_alloc_page();
     if (pmm_page == NULL)
       kerror("out of memory!!");
-    pd[pdindex] =
-        ((unsigned long)pmm_page) | (flags & (PAGE_SIZE - 1)) | 0x01; // Present
+    pd[pdindex] = ((unsigned long)pmm_page) | (flags & (PAGE_SIZE - 1)) |
+                  0x03; // Present and writable
     unsigned long *pt = PT_VADDR(pdindex);
     for (int i = 0; i < 1024; i++) {
-      pt[i] =
-          0; // NOTE: if the writable bit is not set on flags this will fault
+      pt[i] = 0;
     }
   }
 

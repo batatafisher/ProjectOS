@@ -32,6 +32,9 @@ void syscall_handler(registers_t *regs) {
     regs->eax = sys_lseek(regs->ebx, regs->ecx, regs->edx, regs->esi,
                           (void *)regs->edi);
     break;
+  case SYS_EXEC:
+    regs->eax = sys_exec(regs->ebx, regs);
+    break;
   default:
     kerror("syscall handler got unexpected number %d", regs->eax); // for now
     regs->eax = -1;

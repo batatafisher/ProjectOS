@@ -1,48 +1,93 @@
 %macro isr_err_stub 1
 isr_stub_%+%1:
-    push %1
-    pusha
-    push esp
-    call exception_handler
-    add esp, 4
-    popa
-    add esp, 8
-    iret 
+  push %1
+  pusha
+  push ds
+  mov ax, 0x10
+  mov ds, ax
+  mov es, ax
+  mov fs, ax
+  mov gs, ax
+  push esp
+  call exception_handler
+  add esp, 4
+  pop eax
+  mov ds, ax
+  mov es, ax
+  mov fs, ax
+  mov gs, ax
+  popa
+  add esp, 8
+  iret 
 %endmacro
 ; if writing for 64-bit, use iretq instead
 %macro isr_no_err_stub 1
 isr_stub_%+%1:
-    push 0
-    push %1
-    pusha
-    push esp
-    call exception_handler
-    add esp, 4
-    popa
-    add esp, 8
-    iret
+  push 0
+  push %1
+  pusha
+  push ds
+  mov ax, 0x10
+  mov ds, ax
+  mov es, ax
+  mov fs, ax
+  mov gs, ax
+  push esp
+  call exception_handler
+  add esp, 4
+  pop eax
+  mov ds, ax
+  mov es, ax
+  mov fs, ax
+  mov gs, ax
+  popa
+  add esp, 8
+  iret
 %endmacro
 
 %macro irq_stub 1
 isr_stub_%+%1:
-    pusha
-    push %1
-    call hardware_interrupt_handler
-    add esp, 4
-    popa
-    iret
+  pusha
+  push ds
+  mov ax, 0x10
+  mov ds, ax
+  mov es, ax
+  mov fs, ax
+  mov gs, ax
+  push %1
+  call hardware_interrupt_handler
+  add esp, 4
+  pop eax
+  mov ds, ax
+  mov es, ax
+  mov fs, ax
+  mov gs, ax
+  popa
+  iret
 %endmacro
 
 global isr128
+global isr128_ret
 
 isr128:
-    pusha
-    push esp
-    call syscall_handler
-    add esp, 4
-    popa
-    iret
-
+  pusha
+  push ds
+  mov ax, 0x10
+  mov ds, ax
+  mov es, ax
+  mov fs, ax
+  mov gs, ax
+  push esp
+  call syscall_handler
+  add esp, 4
+  isr128_ret:
+  pop eax
+  mov ds, ax
+  mov es, ax
+  mov fs, ax
+  mov gs, ax
+  popa
+  iret
 
 extern hardware_interrupt_handler
 extern exception_handler

@@ -7,5 +7,6 @@
 #define SYS_CLOSE 3
 #define SYS_OPEN 4
 #define SYS_LSEEK 5
+#define SYS_EXEC 6
 
 #endif

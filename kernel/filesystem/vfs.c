@@ -1,3 +1,4 @@
+#include "sys/types.h"
 #include <fs/ext2.h>
 #include <fs/vfs.h>
 #include <kernel/asmutils.h>
@@ -5,6 +6,7 @@
 #include <kernel/panic.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <task/process.h>
 #include <task/scheduler.h>
 #include <task/task.h>
 
@@ -22,7 +24,7 @@ typedef struct {
   int (*stat)(const char *path);
   int (*truncate)(const char *path, size_t length);
   int (*ftruncate)(int fd, size_t length);
-  int (*seek)(int fd, uint32_t offset);
+  off_t (*seek)(int fd, off_t offset);
 
   int (*init_fs)();
 } vfs_driver_t;

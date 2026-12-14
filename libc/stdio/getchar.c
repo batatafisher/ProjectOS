@@ -1,5 +1,5 @@
+#include <stdint.h>
 #include <stdio.h>
-
 #if defined(__is_libk)
 #include <fs/vfs.h>
 #include <kernel/tty.h>
