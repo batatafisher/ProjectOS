@@ -23,6 +23,5 @@ int getchar() {
     return (int)c;
   return EOF;
 
-// TODO: Implement stdio and the write system call.
 #endif
 }

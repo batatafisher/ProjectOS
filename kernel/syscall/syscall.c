@@ -5,6 +5,9 @@
 
 void syscall_handler(registers_t *regs) {
   switch (regs->eax) {
+  case SYS_EXIT:
+    sys_exit(regs->ebx);
+    break;
   case SYS_READ:
     regs->eax = sys_read(regs->ebx, (void *)regs->ecx, regs->edx);
     break;

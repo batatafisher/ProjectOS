@@ -1,5 +1,5 @@
 DEFAULT_HOST!=../default-host.sh
-HOST?=DEFAULT_HOST
+HOST?=$(DEFAULT_HOST)
 HOSTARCH!=../target-triplet-to-arch.sh $(HOST)
 
 CFLAGS?=-O2 -g
@@ -40,6 +40,7 @@ stdio/getchar.o \
 stdio/fgets.o \
 stdlib/abort.o \
 stdlib/__stack_check_fail.o \
+stdlib/exit.o \
 string/memcmp.o \
 string/memcpy.o \
 string/memmove.o \
@@ -70,6 +71,8 @@ syscall/syscall3.o \
 syscall/syscall4.o \
 syscall/syscall5.o \
 
+SPECIALOBJS=\
+$(ARCH_SPECIALOBJS) \
 
 OBJS=\
 $(FREEOBJS) \
@@ -77,7 +80,7 @@ $(HOSTEDOBJS) \
 
 LIBK_OBJS=$(FREEOBJS:.o=.libk.o)
 
-BINARIES=libc.a libk.a
+BINARIES=libc.a libk.a $(SPECIALOBJS)
 
 .PHONY: all clean install install-headers install-libs
 .SUFFIXES: .o .libk.o .c .S
@@ -106,6 +109,7 @@ clean:
 	rm -f $(BINARIES) *.a
 	rm -f $(OBJS) $(LIBK_OBJS) *.o */*.o */*/*.o
 	rm -f $(OBJS:.o=.d) $(LIBK_OBJS:.o=.d) *.d */*.d */*/*.d
+	rm -f $(SPECIALOBJS:.o=.d) 
 
 install: install-headers install-libs
 
@@ -119,3 +123,4 @@ install-libs: $(BINARIES)
 
 -include $(OBJS:.o=.d)
 -include $(LIBK_OBJS:.o=.d)
+-include $(SPECIALOBJS:.o=.d)

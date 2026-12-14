@@ -14,7 +14,9 @@ char *fgets(char *str, int n, int fd) {
 
   if (r <= 0)
     return NULL;
-
-  str[r] = '\0';
+  if (str[r - 1] == '\n')
+    str[r - 1] = '\0';
+  else
+    str[r] = '\0';
   return str;
 }

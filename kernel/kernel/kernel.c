@@ -18,7 +18,7 @@
 #include <stdlib.h>
 #include <task/process.h>
 
-const char init_path[20] = {"/bin/testv2.elf"};
+const char init_path[20] = {"/bin/shell.elf"};
 
 void kernel_shell(void *args) {
   while (1) {
@@ -71,14 +71,12 @@ void kernel_main(uint32_t magic, uint32_t mbi_phys) {
   init_processes();
   init_scheduler(&boot_task);
 
-  /*if (new_task(kernel_proc, kernel_shell, NULL) < 0)
-    kerror("shell task creation failed"); */
-
   uint32_t new_cr3 = address_space_create();
   if (new_cr3 == 0)
     kerror("couldn't create new address space for init process");
   proc_t *init_proc = create_process_32(new_cr3, NULL);
-  if (new_task(init_proc, init_bootstrap, NULL) < 0)
+  int tid = new_task(init_proc, init_bootstrap, NULL);
+  if (tid < 0)
     kerror("init task creation failed");
 
   sti();

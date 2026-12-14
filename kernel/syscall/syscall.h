@@ -18,4 +18,7 @@ int sys_exec(int fd, registers_t *trap_frame);
 // file system stuff
 int sys_open(const char *path, int flags);
 
+// proccesses/tasks
+void sys_exit(int status);
+
 #endif

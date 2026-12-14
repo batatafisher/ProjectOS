@@ -1,3 +1,4 @@
+#include "fs/vfs.h"
 #include <drivers/ata.h>
 #include <fs/ext2.h>
 #include <kernel/klib.h>
@@ -6,6 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define BLOCK_SIZE 1024
@@ -18,6 +20,7 @@ static ext2_filesystem fs;
 #define MAX_PATH_DEPTH 16
 
 #define PARENT_PATH_MAX (MAX_FILENAME * MAX_PATH_DEPTH + 1)
+#define PTRS_PER_BLOCK (BLOCK_SIZE / sizeof(uint32_t))
 
 static ext2_icache_t icache[MAX_ICACHE];
 static struct file open_files[MAX_FILES];
@@ -292,6 +295,31 @@ bool free_inode(uint32_t inode_num) {
   if (!flush_gdt(group_num))
     return false;
   return flush_superblock();
+}
+
+bool get_single_inderect(uint32_t *inderect_block, int index,
+                         uint32_t *block_num_out) {
+  if (!inderect_block || !block_num_out || index < 0 ||
+      index >= (int)PTRS_PER_BLOCK)
+    return false;
+  *block_num_out = 0;
+
+  *block_num_out = inderect_block[index];
+  return true;
+}
+
+bool put_single_inderect(uint32_t *inderect_block, uint32_t inderect_block_num,
+                         int index, uint32_t block_num) {
+  if (inderect_block_num == 0 || index < 0 || index >= (int)PTRS_PER_BLOCK)
+    return false;
+  if (!inderect_block)
+    return false;
+
+  inderect_block[index] = block_num;
+  if (!write_block(inderect_block_num, (uint16_t *)inderect_block))
+    return false;
+
+  return true;
 }
 
 int lookup_dir(const char *name, ext2_inodes *inode) {
@@ -867,33 +895,74 @@ int write_ext2(int fd, const uint8_t *data, size_t size) {
   off_t write_start = open_files[fd].offset;
   uint64_t write_end = (uint64_t)write_start + size;
 
-  int start_block = write_start / BLOCK_SIZE;
-  int end_block = (write_end + BLOCK_SIZE - 1) / BLOCK_SIZE;
+  size_t start_block = write_start / BLOCK_SIZE;
+  size_t end_block = (write_end + BLOCK_SIZE - 1) / BLOCK_SIZE;
 
-  if (end_block > 12)
+  if (end_block > 12 + PTRS_PER_BLOCK)
     return -ERROR_FILE_TOO_BIG;
 
   size_t bytes_remaining = size;
   size_t written = 0;
   size_t block_offset = write_start % BLOCK_SIZE;
-  bool fresh[12] = {false};
+  bool fresh[12 + PTRS_PER_BLOCK] = {false};
 
-  for (int i = start_block; i < end_block; i++) {
+  uint32_t single_inderect[PTRS_PER_BLOCK];
+
+  if (end_block > 12) {
+    if (inode->i_block[12] == 0) {
+      inode->i_block[12] = allocate_block();
+      if (inode->i_block[12] == 0)
+        return -ERROR_NO_SPACE;
+      else {
+        memset(single_inderect, 0, BLOCK_SIZE);
+        if (!write_block(inode->i_block[12], (uint16_t *)single_inderect))
+          return -ERROR_STORAGE_DRIVER;
+      }
+    }
+  }
+  if (inode->i_block[12] != 0)
+    if (!read_block(inode->i_block[12], (uint16_t *)single_inderect))
+      return -ERROR_STORAGE_DRIVER;
+  for (size_t i = start_block; i < end_block; i++) {
     uint16_t block[BLOCK_SIZE / 2];
-    uint32_t datablock_num = inode->i_block[i];
+    uint32_t datablock_num;
+
+    if (i < 12)
+      datablock_num = inode->i_block[i];
+    else if (i < 12 + PTRS_PER_BLOCK) {
+      if (!get_single_inderect(single_inderect, i - 12, &datablock_num))
+        return -ERROR_FILESYSTEM;
+    } else
+      return -ERROR_FILE_TOO_BIG;
 
     if (datablock_num == 0) {
       datablock_num = allocate_block();
       if (datablock_num == 0) {
-        for (int j = start_block; j < i; j++) {
+        for (size_t j = start_block; j < i; j++) {
           if (fresh[j]) {
-            free_block(inode->i_block[j]);
-            inode->i_block[j] = 0;
+            if (j < 12) {
+              free_block(inode->i_block[j]);
+              inode->i_block[j] = 0;
+            } else if (j < 12 + PTRS_PER_BLOCK) {
+              uint32_t block_to_free;
+              if (!get_single_inderect(single_inderect, j - 12, &block_to_free))
+                return -ERROR_FILESYSTEM;
+              free_block(block_to_free);
+              put_single_inderect(single_inderect, inode->i_block[12], j - 12,
+                                  0);
+            }
           }
         }
         return -ERROR_NO_SPACE;
       }
-      inode->i_block[i] = datablock_num;
+      if (i < 12)
+        inode->i_block[i] = datablock_num;
+      else if (i < 12 + PTRS_PER_BLOCK) {
+        if (!put_single_inderect(single_inderect, inode->i_block[12], i - 12,
+                                 datablock_num))
+          return -ERROR_FILESYSTEM;
+      } else
+        return -ERROR_FILE_TOO_BIG;
       fresh[i] = true;
     }
 
@@ -924,10 +993,20 @@ int write_ext2(int fd, const uint8_t *data, size_t size) {
     inode->i_size = (uint32_t)write_end;
 
   uint32_t used_blocks = 0;
-  for (int i = 0; i < 12; i++) {
-    if (inode->i_block[i] != 0)
+  for (size_t i = 0; i < 12 + PTRS_PER_BLOCK; i++) {
+    uint32_t block_num = 0;
+    if (i < 12) {
+      block_num = inode->i_block[i];
+    } else if (i < 12 + PTRS_PER_BLOCK) {
+      if (inode->i_block[12] == 0)
+        break;
+      get_single_inderect(single_inderect, i - 12, &block_num);
+    }
+    if (block_num != 0)
       used_blocks++;
   }
+  if (inode->i_block[12] != 0)
+    used_blocks++;
   inode->i_blocks = used_blocks * (BLOCK_SIZE / 512);
 
   if (!write_inode(inode_num, inode))
@@ -966,26 +1045,48 @@ int read_ext2(int fd, uint8_t *buffer, size_t size) {
   if (bytes_to_read == 0)
     return 0;
 
-  int start_block = read_start / BLOCK_SIZE;
-  int end_block = (read_end + BLOCK_SIZE - 1) / BLOCK_SIZE;
+  size_t start_block = read_start / BLOCK_SIZE;
+  size_t end_block = (read_end + BLOCK_SIZE - 1) / BLOCK_SIZE;
 
-  if (end_block > 12)
+  if (end_block > 12 + PTRS_PER_BLOCK)
     return -ERROR_FILE_TOO_BIG;
+
+  uint32_t single_inderect[PTRS_PER_BLOCK];
 
   size_t bytes_remaining = bytes_to_read;
   size_t offset = 0;
   size_t block_offset = read_start % BLOCK_SIZE;
 
-  for (int i = start_block; i < end_block; i++) {
+  if (end_block >= 12) {
+    if (inode->i_block[12] != 0) {
+      if (!read_block(inode->i_block[12], (uint16_t *)single_inderect))
+        return -ERROR_STORAGE_DRIVER;
+    } else {
+      memset(single_inderect, 0, BLOCK_SIZE);
+    }
+  }
+
+  for (size_t i = start_block; i < end_block; i++) {
     size_t space_in_block = BLOCK_SIZE - block_offset;
     size_t chunk =
         (bytes_remaining < space_in_block) ? bytes_remaining : space_in_block;
 
-    if (inode->i_block[i] == 0) {
+    uint32_t block_num = 0;
+
+    if (i < 12) {
+      block_num = inode->i_block[i];
+    } else if (i < 12 + PTRS_PER_BLOCK) {
+      if (!get_single_inderect(single_inderect, i - 12, &block_num))
+        return -ERROR_FILESYSTEM;
+    } else {
+      return -ERROR_FILE_TOO_BIG;
+    }
+
+    if (block_num == 0) {
       memset(buffer + offset, 0, chunk);
     } else {
       uint16_t block[BLOCK_SIZE / 2]; // 1024-byte buffer
-      if (!read_block(inode->i_block[i], block))
+      if (!read_block(block_num, block))
         return -ERROR_STORAGE_DRIVER;
 
       memcpy(buffer + offset, (uint8_t *)block + block_offset, chunk);
@@ -1004,7 +1105,7 @@ int truncate_inode_ext2(uint32_t inode_num, ext2_inodes *inode, size_t length) {
   if ((inode->i_mode & 0xF000) == 0x4000)
     return -ERROR_EXPECTED_FILE_FOUND_DIR;
 
-  if (length > BLOCK_SIZE * 12)
+  if (length > BLOCK_SIZE * (12 + PTRS_PER_BLOCK))
     return -ERROR_FILE_TOO_BIG;
 
   if (length > inode->i_size) {
@@ -1017,25 +1118,65 @@ int truncate_inode_ext2(uint32_t inode_num, ext2_inodes *inode, size_t length) {
   if (length == inode->i_size)
     return NO_ERROR;
 
-  int start = (length + BLOCK_SIZE - 1) / BLOCK_SIZE;
+  size_t start = (length + BLOCK_SIZE - 1) / BLOCK_SIZE;
 
-  for (int i = start; i < 12; i++) {
-    if (inode->i_block[i] != 0) {
-      if (!free_block(inode->i_block[i]))
+  uint32_t inderect_block[PTRS_PER_BLOCK];
+
+  if (inode->i_block[12] != 0) {
+    if (!read_block(inode->i_block[12], (uint16_t *)inderect_block))
+      return -ERROR_STORAGE_DRIVER;
+  } else {
+    memset(inderect_block, 0, BLOCK_SIZE);
+  }
+
+  for (size_t i = start; i < 12 + PTRS_PER_BLOCK; i++) {
+    uint32_t block_num;
+    if (i < 12)
+      block_num = inode->i_block[i];
+    else if (i < 12 + PTRS_PER_BLOCK) {
+      if (!get_single_inderect(inderect_block, i - 12, &block_num))
+        return -ERROR_FILESYSTEM;
+    } else {
+      block_num = 0;
+    }
+    if (block_num != 0) {
+      if (!free_block(block_num))
         return -ERROR_STORAGE_DRIVER;
-      inode->i_block[i] = 0;
+      if (i < 12)
+        inode->i_block[i] = 0;
+      else if (i < 12 + PTRS_PER_BLOCK)
+        put_single_inderect(inderect_block, inode->i_block[12], i - 12, 0);
       inode->i_blocks -= BLOCK_SIZE / 512;
     }
   }
 
+  if (start <= 12 && inode->i_block[12] != 0) {
+    if (!free_block(inode->i_block[12]))
+      return -ERROR_STORAGE_DRIVER;
+    inode->i_block[12] = 0;
+    inode->i_blocks -= BLOCK_SIZE / 512;
+  }
+
   size_t tail = length % BLOCK_SIZE;
-  if (tail != 0 && inode->i_block[start - 1] != 0) {
-    uint16_t block[BLOCK_SIZE / 2];
-    if (!read_block(inode->i_block[start - 1], block))
-      return -ERROR_STORAGE_DRIVER;
-    memset((uint8_t *)block + tail, 0, BLOCK_SIZE - tail);
-    if (!write_block(inode->i_block[start - 1], block))
-      return -ERROR_STORAGE_DRIVER;
+
+  if (tail != 0) {
+    uint32_t block_num;
+    if (start - 1 < 12)
+      block_num = inode->i_block[start - 1];
+    else if (start - 1 < 12 + PTRS_PER_BLOCK) {
+      if (!get_single_inderect(inderect_block, (start - 1) - 12, &block_num))
+        return -ERROR_FILESYSTEM;
+    } else {
+      block_num = 0;
+    }
+    if (block_num != 0) {
+      uint16_t block[BLOCK_SIZE / 2];
+      if (!read_block(block_num, block))
+        return -ERROR_STORAGE_DRIVER;
+      memset((uint8_t *)block + tail, 0, BLOCK_SIZE - tail);
+      if (!write_block(block_num, block))
+        return -ERROR_STORAGE_DRIVER;
+    }
   }
 
   inode->i_size = length;
@@ -1312,14 +1453,46 @@ int remove_dir_ext2(const char *path) {
 }
 
 int reclaim_inode_ext2(uint32_t target_inode_num, ext2_inodes *target_inode) {
-  for (int k = 0; k < 12; k++) {
-    if (target_inode->i_block[k] != 0) {
-      if (!free_block(target_inode->i_block[k]))
-        return -ERROR_STORAGE_DRIVER;
-      target_inode->i_block[k] = 0;
+
+  uint32_t single_inderect[PTRS_PER_BLOCK];
+
+  if (target_inode->i_block[12] != 0) {
+    if (!read_block(target_inode->i_block[12], (uint16_t *)single_inderect))
+      return -ERROR_STORAGE_DRIVER;
+  } else {
+    memset(single_inderect, 0, BLOCK_SIZE);
+  }
+
+  for (size_t k = 0; k < 12 + PTRS_PER_BLOCK; k++) {
+    if (k < 12) {
+      if (target_inode->i_block[k] != 0) {
+        if (!free_block(target_inode->i_block[k]))
+          return -ERROR_STORAGE_DRIVER;
+        target_inode->i_block[k] = 0;
+      }
+    } else if (k < 12 + PTRS_PER_BLOCK) {
+      uint32_t block_num;
+      if (!get_single_inderect(single_inderect, k - 12, &block_num))
+        return -ERROR_FILESYSTEM;
+      if (block_num != 0) {
+        if (!free_block(block_num))
+          return -ERROR_STORAGE_DRIVER;
+        if (!put_single_inderect(single_inderect, target_inode->i_block[12],
+                                 k - 12, 0))
+          return -ERROR_FILESYSTEM;
+      }
     }
   }
+
+  if (target_inode->i_block[12] != 0) {
+    if (!free_block(target_inode->i_block[12]))
+      return -ERROR_STORAGE_DRIVER;
+    target_inode->i_block[12] = 0;
+  }
+
   target_inode->i_dtime = 0x5F000000;
+  target_inode->i_size = 0;
+  target_inode->i_blocks = 0;
   if (!write_inode(target_inode_num, target_inode) ||
       !free_inode(target_inode_num)) {
     return -ERROR_STORAGE_DRIVER;

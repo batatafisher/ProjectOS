@@ -128,7 +128,7 @@ int elf32_load_P(int fd, Elf32_Phdr program) {
       size = PAGE_SIZE;
     err = read(fd, buffer, size);
     if (err < 0)
-      return PL_READ_IS_A_SCUM;
+      return err;
     if ((size_t)err != size)
       return PL_READ_IS_A_SCUM;
     bytes_to_write -= err;
@@ -176,27 +176,27 @@ elf_exec_t elf32_load(int fd) {
   elf_exec_t none_elf = {0, 0};
   uint8_t *raw_data = kmalloc(sizeof(Elf32_Ehdr));
   if (!raw_data) {
-    printf("out of memory");
+    kerror("out of memory");
     elf_unlock();
     return none_elf;
   }
   int err = read(fd, raw_data, sizeof(Elf32_Ehdr));
   if (err < 0) {
-    printf("couldn't load elf file, error code return %d\n", -err);
+    kerror("couldn't load elf file, error code return %d\n", -err);
     elf_unlock();
     return none_elf;
   }
   Elf32_Ehdr *header = (Elf32_Ehdr *)raw_data;
   if (header->e_ident[EI_MAG0] != 0x7f || header->e_ident[EI_MAG1] != 'E' ||
       header->e_ident[EI_MAG2] != 'L' || header->e_ident[EI_MAG3] != 'F') {
-    printf("the given file is not an elf\n");
+    kerror("the given file is not an elf\n");
     kfree(raw_data);
     elf_unlock();
     return none_elf;
   }
 
   if (header->e_ident[EI_CLASS] != ELFCLASS32) {
-    printf("unsupported class, only 32 bit files are allowed");
+    kerror("unsupported class, only 32 bit files are allowed");
     kfree(raw_data);
     elf_unlock();
     return none_elf;
@@ -206,7 +206,7 @@ elf_exec_t elf32_load(int fd) {
     printf("Warning: invalid version of value 0\n");
 
   if (header->e_type != ET_EXEC) {
-    printf("unsupported file type, only excutables are allowed\n");
+    kerror("unsupported file type, only excutables are allowed\n");
     kfree(raw_data);
     elf_unlock();
     return none_elf;
@@ -220,7 +220,7 @@ elf_exec_t elf32_load(int fd) {
 
   err = seek(fd, phoff);
   if (err < 0) {
-    printf("unexpected error from function seek to offset %d\n", phoff);
+    kerror("unexpected error from function seek to offset %d\n", phoff);
     kfree(raw_data);
     elf_unlock();
     return none_elf;
@@ -230,13 +230,13 @@ elf_exec_t elf32_load(int fd) {
 
   uint8_t *raw_data2 = kmalloc(phentsize * phnum);
   if (!raw_data2) {
-    printf("out of memory");
+    kerror("out of memory");
     elf_unlock();
     return none_elf;
   }
   err = read(fd, raw_data2, phentsize * phnum);
   if (err < 0) {
-    printf("unexpected error couldnt read section header table\n");
+    kerror("unexpected error couldnt read section header table\n");
     kfree(raw_data2);
     elf_unlock();
     return none_elf;
@@ -245,7 +245,7 @@ elf_exec_t elf32_load(int fd) {
   uint32_t current_cr3 = read_cr3();
   uint32_t cr3 = address_space_create();
   if (!cr3) {
-    printf("cannot create new address space");
+    kerror("cannot create new address space");
     kfree(raw_data2);
     elf_unlock();
     return none_elf;
@@ -256,7 +256,7 @@ elf_exec_t elf32_load(int fd) {
     if (program->p_type == PT_LOAD) {
       err = elf32_load_P(fd, *program);
       if (err != PL_DONE) {
-        printf("error while loading program");
+        kerror("error while loading program code: %d", err);
         load_cr3(current_cr3);
         kfree(raw_data2);
         // address_space_destroy(cr3);
